@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { isMyRoster, useMyRosterId } from '../hooks/useAuthUser';
 
 function ordinalPlace(n) {
   const place = Number(n);
@@ -148,6 +149,7 @@ const HoverInfoCell = React.memo(function HoverInfoCell({ value, tooltipContent,
 function RankListTooltip({
   teams,
   userRosterId,
+  myRosterId,
   posLabel,
   userRank,
   getTeamName,
@@ -165,7 +167,8 @@ function RankListTooltip({
       </div>
       <ol className="pos-avg-rank-list">
         {teams.map((team) => {
-          const isMe = Number(team.rosterId) === Number(userRosterId);
+          const isViewing = Number(team.rosterId) === Number(userRosterId);
+          const mine = isMyRoster(team.rosterId, myRosterId);
           const avatar = getAvatarUrl(team.rosterId);
           const inner = (
             <>
@@ -176,8 +179,8 @@ function RankListTooltip({
                 <span className="pos-avg-rank-avatar pos-avg-rank-avatar--empty" />
               )}
               <span className="pos-avg-rank-name">
-                {getTeamName(team.rosterId)}
-                {isMe ? ' · you' : ''}
+                <span className="pos-avg-rank-name-text">{getTeamName(team.rosterId)}</span>
+                {mine ? <span className="me-chip">YOU</span> : null}
               </span>
               <span className="pos-avg-rank-avg">{team.avg.toFixed(1)}</span>
             </>
@@ -185,9 +188,9 @@ function RankListTooltip({
           return (
             <li
               key={team.rosterId}
-              className={`pos-avg-rank-row${isMe ? ' pos-avg-rank-row--me' : ''}`}
+              className={`pos-avg-rank-row${isViewing ? ' pos-avg-rank-row--viewing' : ''}`}
             >
-              {isMe ? (
+              {isViewing ? (
                 <div className="pos-avg-rank-row-inner">{inner}</div>
               ) : (
                 <a
@@ -240,6 +243,8 @@ export default function PositionBreakdownTable({
   selectedPos,
   onSelectPosition,
 }) {
+  const myRosterId = useMyRosterId(rosters, users);
+
   function getUser(rid) {
     if (!rosters || !users) return null;
     const roster = rosters.find(r => Number(r.roster_id) === Number(rid));
@@ -314,6 +319,7 @@ export default function PositionBreakdownTable({
               <RankListTooltip
                 teams={rankedTeams}
                 userRosterId={rosterId}
+                myRosterId={myRosterId}
                 posLabel={posLabel}
                 userRank={userRank}
                 getTeamName={getTeamName}

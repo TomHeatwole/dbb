@@ -1,6 +1,7 @@
 import { LEAGUE_ID, PREVIOUS_YEARS, PAUSE_SCRAPES } from '../utils/global_constants';
-import { CURRENT_YEAR, getCurrentNFLWeek } from '../utils/DateHelper';
+import { CURRENT_YEAR, getCurrentNFLWeek, getWeekFinalMs } from '../utils/DateHelper';
 import { writeApiCacheWithKey, readApiCacheLatestByKey, recordRateLimitHit } from '../utils/database';
+import { applySleeperMatchupPlayerPatches } from '../scores/sleeperMatchupPatches';
 
 function asWeekList(value) {
   if (!Array.isArray(value)) return [];
@@ -24,6 +25,10 @@ async function fetchAndCacheWeek(apiUrl, cacheKey) {
 function stripMatchupId(weekArr) {
   if (!Array.isArray(weekArr)) return weekArr;
   return weekArr.map(({ matchup_id, ...rest }) => rest);
+}
+
+function finalizeWeekArr(weekArr, seasonVal, weekNum) {
+  return applySleeperMatchupPlayerPatches(stripMatchupId(weekArr), seasonVal, weekNum);
 }
 
 export async function fetchScoresData(season, options = {}) {
@@ -70,13 +75,20 @@ export async function fetchScoresData(season, options = {}) {
     }
     const hasCache = cached && Array.isArray(cached.data);
     const ageMs = hasCache ? Date.now() - (cached.ts || 0) : Infinity;
+    // A week cached while it was still in progress (empty "0" slots, partial points)
+    // must be fetched again once Tuesday has passed. Later reads keep that final snapshot.
+    const cachedTs = hasCache ? Number(cached.ts) : NaN;
+    const cachedBeforeFinal = hasCache
+      && !isPastSeason
+      && Number(weekNum) < currentWk
+      && (!Number.isFinite(cachedTs) || cachedTs < getWeekFinalMs(weekNum, seasonVal));
     const activeWeekTtlMs = isActiveWeek
       ? (options.activeWeekTtlMs != null ? Number(options.activeWeekTtlMs) : 60_000)
       : null;
     const isStaleActive = isActiveWeek && activeWeekTtlMs != null && Number.isFinite(activeWeekTtlMs)
       && ageMs > activeWeekTtlMs;
 
-    if (hasCache && !mayForceNetwork) {
+    if (hasCache && !mayForceNetwork && !cachedBeforeFinal) {
       const emptyForced = isForcedWeek && (!cached.data || cached.data.length === 0);
       if (emptyForced && ageMs > 300_000) {
         // fall through to network
@@ -89,24 +101,25 @@ export async function fetchScoresData(season, options = {}) {
         if (!PAUSE_SCRAPES && isStaleActive && !staleWhileRevalidate) {
           try {
             const fresh = await fetchAndCacheWeek(apiUrl, cacheKey);
-            if (Array.isArray(fresh)) return stripMatchupId(fresh);
+            if (Array.isArray(fresh)) return finalizeWeekArr(fresh, seasonVal, weekNum);
           } catch (_) {}
         }
-        return stripMatchupId(cached.data);
+        return finalizeWeekArr(cached.data, seasonVal, weekNum);
       }
     }
 
     const shouldNetwork = mayForceNetwork
+      || cachedBeforeFinal
       || (!hasCache && canSeedMissing)
       || (isStaleActive && !staleWhileRevalidate);
     if (!shouldNetwork) {
-      return hasCache ? stripMatchupId(cached.data) : null;
+      return hasCache ? finalizeWeekArr(cached.data, seasonVal, weekNum) : null;
     }
     try {
       const fresh = await fetchAndCacheWeek(apiUrl, cacheKey);
-      if (Array.isArray(fresh)) return stripMatchupId(fresh);
+      if (Array.isArray(fresh)) return finalizeWeekArr(fresh, seasonVal, weekNum);
     } catch (_) {}
-    return hasCache ? stripMatchupId(cached.data) : null;
+    return hasCache ? finalizeWeekArr(cached.data, seasonVal, weekNum) : null;
   };
 
   return Promise.all(

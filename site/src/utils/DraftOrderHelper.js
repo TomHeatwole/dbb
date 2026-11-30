@@ -3,6 +3,7 @@
 
 import { getStandings, getWeekScoreBreakdown, getPlayerSeasonTotalsMap } from '../scores/ScoresParser';
 import { StartSitSort } from '../players/StartSitDecider';
+import { cumulativeFinalPlacements } from './draftOrderFromWeeks';
 
 /**
  * Calculate the draft order for a given season.
@@ -28,26 +29,11 @@ export function calculateDraftOrder(season, weeksData, teamData, playersData = n
   let placeToRosterId = {};
   const playerSeasonTotalsMap = getPlayerSeasonTotalsMap(weeksData);
 
-  // Cumulative (default, including 2024 and 2026+): total season points.
+  // Cumulative (default, including 2024 and 2026+): seed top 4 on weeks 1–14,
+  // rank them by weeks 15–17, bottom six by regular season — matches /yoffs.
   // 2025 used the one-year /yoffs bracket.
   if (String(season) !== '2025') {
-    const standingsAll = getStandings(weeksData) || [];
-    const ordered = standingsAll
-      .slice()
-      .sort((a, b) => {
-        if ((a.place || 999) !== (b.place || 999)) {
-          return (a.place || 999) - (b.place || 999);
-        }
-        if ((b.points_scored || 0) !== (a.points_scored || 0)) {
-          return (b.points_scored || 0) - (a.points_scored || 0);
-        }
-        return Number(a.roster_id) - Number(b.roster_id);
-      })
-      .map((r) => Number(r.roster_id));
-    for (let i = 0; i < ordered.length; i += 1) {
-      placeToRosterId[i + 1] = ordered[i];
-    }
-    return placeToRosterId;
+    return cumulativeFinalPlacements(season, weeksData);
   }
 
   // 2025 Bracket: 1v4 / 2v3 semis, week 17 final + semis buffer

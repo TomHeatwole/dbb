@@ -3102,8 +3102,8 @@ a.scores-lineup-final-hproj,
 .pos-avg-rank-row {
   border-radius: 0.35rem;
 }
-.pos-avg-rank-row--me {
-  background: rgba(74, 222, 128, 0.14);
+.pos-avg-rank-row--viewing {
+  background: rgba(56, 189, 248, 0.22);
 }
 .pos-avg-rank-row-inner {
   display: grid;
@@ -3127,8 +3127,8 @@ a.scores-lineup-final-hproj,
   color: #94a3b8;
   text-align: right;
 }
-.pos-avg-rank-row--me .pos-avg-rank-place {
-  color: #86efac;
+.pos-avg-rank-row--viewing .pos-avg-rank-place {
+  color: #7dd3fc;
 }
 .pos-avg-rank-avatar {
   width: 1.15rem;
@@ -3141,18 +3141,28 @@ a.scores-lineup-final-hproj,
   display: inline-block;
 }
 .pos-avg-rank-name {
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  overflow-wrap: normal;
-  word-break: keep-all;
   font-weight: 650;
   font-size: 0.78rem;
   text-align: left;
 }
-.pos-avg-rank-row--me .pos-avg-rank-name {
-  color: #4ade80;
+.pos-avg-rank-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pos-avg-rank-name .me-chip {
+  flex: none;
+  margin-left: 0;
+  font-size: 0.68rem;
+}
+.pos-avg-rank-row--viewing .pos-avg-rank-name {
+  color: #38bdf8;
   font-weight: 800;
 }
 .pos-avg-rank-avg {

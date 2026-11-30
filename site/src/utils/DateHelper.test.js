@@ -14,6 +14,7 @@ import {
   getCompletedWeeksCount,
   getCurrentNFLWeek,
   getHomeCardCompletedWeeks,
+  getWeekFinalMs,
   isCurrentWeekCompletedByDate,
 } from './DateHelper';
 
@@ -40,6 +41,9 @@ describe('DateHelper week completion', () => {
     expect(getCurrentNFLWeek(2026)).toBe(2);
     expect(getCompletedWeeksCount(2026)).toBe(2);
     expect(isCurrentWeekCompletedByDate(2026)).toBe(true);
+    const finalMs = getWeekFinalMs(2, 2026);
+    expect(new Date('2026-09-21T20:30:00-04:00').getTime()).toBeLessThan(finalMs);
+    expect(new Date('2026-09-22T00:30:00-04:00').getTime()).toBeGreaterThanOrEqual(finalMs);
   });
 
   it('does not mark week 1 complete on Monday night of opening week', () => {

@@ -178,6 +178,19 @@ export function hasSeasonStarted(season = null) {
   return !isPreSeason(season);
 }
 
+/**
+ * Local instant when `weekNum` is final: Tuesday 00:00 after that week's Monday night game.
+ * Same offset as getCompletedWeeksCount / isCurrentWeekCompletedByDate.
+ */
+export function getWeekFinalMs(weekNum, season = null) {
+  const effectiveCurrentSeasonYear = Number(getCurrentYear());
+  const targetYear = season ? Number(season) : effectiveCurrentSeasonYear;
+  const seasonStart = parseSeasonStart(targetYear);
+  const week = clampWeek(weekNum, 1, 17) || 1;
+  const weekStartMs = seasonStart.getTime() + (week - 1) * 7 * 24 * 60 * 60 * 1000;
+  return weekStartMs + 6 * 24 * 60 * 60 * 1000;
+}
+
 // Whether the current week (per getCurrentNFLWeek) has completed (i.e., Tuesday has passed)
 export function isCurrentWeekCompletedByDate(season = null) {
   if (afterWeek1Sim(season)) return false;
@@ -199,11 +212,7 @@ export function isCurrentWeekCompletedByDate(season = null) {
     return false;
   }
 
-  const currentWeek = getCurrentNFLWeek(season);
-  const currentWeekStart = new Date(seasonStart.getTime() + (currentWeek - 1) * 7 * 24 * 60 * 60 * 1000);
-  // Tuesday 00:00 local — after Monday Night Football concludes.
-  const tuesdayThreshold = new Date(currentWeekStart.getTime() + 6 * 24 * 60 * 60 * 1000);
-  return now >= tuesdayThreshold;
+  return now.getTime() >= getWeekFinalMs(getCurrentNFLWeek(season), season);
 }
 
 // Default DB-aware version: checks admin overrides first, then falls back to date-based logic

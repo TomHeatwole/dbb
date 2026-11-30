@@ -216,10 +216,10 @@ export function getPositionalBreakdownData(weeksParsedData, start_week, end_week
       for (let pos = 0; pos < 11; ++pos) {
         const pid = entry.starters[pos];
         const pts = entry.starters_points[pos];
-        // If no player in this position, treat as 0
+        // If no player in this position, treat as 0. Sleeper uses "0" for an empty slot.
         const score = pts != null ? pts : 0;
         teamDataMap[rid].positional_scores[pos].push(score);
-        if (pid != null) {
+        if (pid != null && pid !== 0 && pid !== '0') {
           if (!teamDataMap[rid].positional_player_breakdown[pos][pid]) {
             teamDataMap[rid].positional_player_breakdown[pos][pid] = { starts: 0, cumulative_score: 0 };
           }
@@ -269,7 +269,7 @@ export function getTeamPlayerBreakdown(weeksParsedData, rosterId, start_week, en
     const players = Array.isArray(entry.players) ? entry.players : [];
     for (let pos = 0; pos < positionsCount; pos++) {
       const pid = starters[pos];
-      if (pid == null) {
+      if (pid == null || pid === 0 || pid === '0') {
         continue;
       }
       if (!result[pid]) {
