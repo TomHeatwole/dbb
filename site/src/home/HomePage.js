@@ -12,6 +12,7 @@ import useIsIos from '../hooks/useIsIos';
 import useIsPwa from '../hooks/useIsPwa';
 import { CURRENT_YEAR, getCurrentNFLWeek, getCompletedWeeksCount, isPreSeason, hasSeasonStarted, getWeek1KickoffMs } from '../utils/DateHelper';
 import { HOME_OFFSEASON_OVERRIDE } from '../utils/global_constants';
+import { homePlayoffCards } from './homePlayoffCards';
 import { fetchRookieDraftComplete } from '../lookups/TeamLookup';
 import { fetchNflScoreboard } from '../lookups/GamesLookup';
 import { isScoreboardWeekComplete } from '../scores/GamesParser';
@@ -25,8 +26,6 @@ function HomePage() {
   const isMobile = useIsMobile();
   const isIos = useIsIos();
   const isPwa = useIsPwa();
-  const WEEK_14 = 14;
-
   // Start with the calendar week so cards mount immediately with their own spinners.
   // Refine asynchronously once scoreboard + draft status are known.
   const [homePageCurrentWeek, setHomePageCurrentWeek] = useState(() => getCurrentNFLWeek());
@@ -103,19 +102,15 @@ function HomePage() {
   const showThisWeekCard = Number.isFinite(weekNum) && weekNum >= 1 && weekNum <= 17;
   const showTrendCards = getCompletedWeeksCount() >= 2;
 
-  let showPlayoffMatchupsCard = false;
-  let showChampionshipCard = false;
-
-  if (effectiveWeekOverride != null) {
-    const parsed = Number(effectiveWeekOverride);
-    if (Number.isFinite(parsed)) {
-      if (parsed >= 17) {
-        showChampionshipCard = true;
-      } else if (parsed >= WEEK_14) {
-        showPlayoffMatchupsCard = true;
-      }
-    }
-  }
+  // Matchups and the championship are the 2025 bracket. Cumulative seasons
+  // stay on the playoff picture. Week 14 still counts as the regular season
+  // until that week's scoreboard is final (display week advances to 15).
+  const playoffCards = homePlayoffCards({
+    week: effectiveWeekOverride,
+    season: CURRENT_YEAR,
+  });
+  const { showPlayoffMatchupsCard, showChampionshipCard } = playoffCards;
+  const showBubbleCard = showTrendCards && playoffCards.showBubbleCard;
 
   const cards = useHomeCardElements({
     safeWeekForCards,
@@ -123,6 +118,7 @@ function HomePage() {
     rookieDraftComplete,
     showThisWeekCard,
     showTrendCards,
+    showBubbleCard,
     showPlayoffMatchupsCard,
     showChampionshipCard,
   });
@@ -195,7 +191,7 @@ function HomePage() {
     // Mobile ordering:
     // 1) Playoffs (picture, matchups, or championship)
     // 2) Hot Team Alert
-    // 3) On the Bubble (if before week 14)
+    // 3) On the Bubble (until week 14 is complete)
     // 4) Race for the PF
     // 5) Week 14 Top Scores
     // 6) Race for the 1.01
@@ -211,7 +207,7 @@ function HomePage() {
           {cards.playoff}
           {cards.hotTeam}
           {showThisWeekCard ? cards.thisWeek : null}
-          {showTrendCards && !showPlayoffMatchupsCard && !showChampionshipCard ? cards.bubble : null}
+          {showBubbleCard ? cards.bubble : null}
           {showTrendCards ? cards.topPf : null}
           {cards.lastWeek}
           {showTrendCards ? cards.tankRace : null}

@@ -28,6 +28,7 @@ export function useHomeCardElements({
   rookieDraftComplete,
   showThisWeekCard,
   showTrendCards,
+  showBubbleCard,
   showPlayoffMatchupsCard,
   showChampionshipCard,
 }) {
@@ -104,16 +105,14 @@ export function useHomeCardElements({
     right: [
       { id: 'hot-team', node: hotTeam },
       ...(showThisWeekCard ? [{ id: 'this-week', node: thisWeek }] : []),
-      ...(showTrendCards && !showPlayoffMatchupsCard && !showChampionshipCard
-        ? [{ id: 'bubble', node: bubble }]
-        : []),
+      ...(showBubbleCard ? [{ id: 'bubble', node: bubble }] : []),
       { id: 'last-week', node: lastWeek },
       { id: 'league-history', node: leagueHistory },
       { id: 'hwang-ai', node: hwangAi },
     ],
   }), [
     playoff, topPf, tankRace, hotTeam, thisWeek, bubble, lastWeek, leagueHistory, hwangAi,
-    showThisWeekCard, showTrendCards, showPlayoffMatchupsCard, showChampionshipCard,
+    showThisWeekCard, showTrendCards, showBubbleCard,
   ]);
 
   return {
