@@ -7,7 +7,7 @@ function columnHeight(cards) {
   return cards.reduce((sum, card) => sum + Math.max(0, Number(card.height) || 0), 0);
 }
 
-function findBestMoveIndex(tall, short) {
+function findBestMoveIndex(tall, short, stickyIds) {
   const tallH = columnHeight(tall);
   const shortH = columnHeight(short);
   const currentGap = Math.abs(tallH - shortH);
@@ -16,7 +16,7 @@ function findBestMoveIndex(tall, short) {
 
   for (let i = tall.length - 1; i >= 0; i -= 1) {
     const card = tall[i];
-    if (card.pinned) continue;
+    if (card.pinned || stickyIds.has(card.id)) continue;
     const height = Number(card.height) || 0;
     if (height <= 0) continue;
 
@@ -52,6 +52,7 @@ export function movableIdsEqual(a, b) {
  */
 export function balanceHomeColumns(left, right, options = {}) {
   const maxMoves = Number.isFinite(options.maxMoves) ? options.maxMoves : DEFAULT_MAX_MOVES;
+  const stickyIds = new Set(options.stickyIds || []);
   const nextLeft = left.map((card) => ({ ...card }));
   const nextRight = right.map((card) => ({ ...card }));
 
@@ -63,7 +64,7 @@ export function balanceHomeColumns(left, right, options = {}) {
 
     const tall = diff > 0 ? nextLeft : nextRight;
     const short = diff > 0 ? nextRight : nextLeft;
-    const idx = findBestMoveIndex(tall, short);
+    const idx = findBestMoveIndex(tall, short, stickyIds);
     if (idx < 0) break;
 
     const card = tall[idx];

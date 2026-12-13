@@ -81,6 +81,25 @@ describe('balanceHomeColumns', () => {
     )).toBeLessThanOrEqual(120);
   });
 
+  it('leaves sticky top cards in place while balancing the rest', () => {
+    const next = balanceHomeColumns(
+      [
+        { id: 'playoffs', height: 260 },
+        { id: 'tank', height: 180 },
+        podcast,
+      ],
+      [
+        { id: 'playoff-week-scores', height: 140 },
+        note,
+      ],
+      { stickyIds: ['playoffs', 'playoff-week-scores'] }
+    );
+
+    expect(next.leftIds[0]).toBe('playoffs');
+    expect(next.rightIds[0]).toBe('playoff-week-scores');
+    expect(next.rightIds).toContain('tank');
+  });
+
   it('moves the best-fitting card from the left onto the right, above the commissioner note', () => {
     const next = balanceHomeColumns(
       [

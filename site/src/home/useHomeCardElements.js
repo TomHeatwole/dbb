@@ -2,6 +2,8 @@ import React, { useMemo } from 'react';
 import ActivePlayoffsCard from './ActivePlayoffsCard';
 import ChampionshipCard from './ChampionshipCard';
 import CurrentPlayoffPictureCard from './CurrentPlayoffPictureCard';
+import CumulativePlayoffCard from './CumulativePlayoffCard';
+import PlayoffWeekScoresCard from './PlayoffWeekScoresCard';
 import BubbleCard from './BubbleCard';
 import HotTeamCard from './HotTeamCard';
 import TankRaceCard from './TankRaceCard';
@@ -31,11 +33,16 @@ export function useHomeCardElements({
   showBubbleCard,
   showPlayoffMatchupsCard,
   showChampionshipCard,
+  showCumulativeStandingsCard,
+  showPlayoffWeekScoresCard,
 }) {
   const auth = useMemo(() => <AuthHomeCard />, []);
+  const showFullThisWeekCard = showThisWeekCard && !showPlayoffWeekScoresCard;
   const thisWeek = useMemo(
-    () => <ThisWeeksProjectionsCard currentWeekOverride={safeWeekForCards} />,
-    [safeWeekForCards]
+    () => (showFullThisWeekCard
+      ? <ThisWeeksProjectionsCard currentWeekOverride={safeWeekForCards} />
+      : null),
+    [safeWeekForCards, showFullThisWeekCard]
   );
   const trades = useMemo(() => <RecentTradesCard />, []);
   const waivers = useMemo(() => <RecentWaiversCard />, []);
@@ -75,12 +82,27 @@ export function useHomeCardElements({
     if (showPlayoffMatchupsCard) {
       return <ActivePlayoffsCard currentWeekOverride={safeWeekForCards} />;
     }
+    if (showCumulativeStandingsCard) {
+      return <CumulativePlayoffCard currentWeekOverride={safeWeekForCards} />;
+    }
     return <CurrentPlayoffPictureCard currentWeekOverride={safeWeekForCards} />;
-  }, [showChampionshipCard, showPlayoffMatchupsCard, safeWeekForCards]);
+  }, [
+    showChampionshipCard,
+    showPlayoffMatchupsCard,
+    showCumulativeStandingsCard,
+    safeWeekForCards,
+  ]);
+
+  const playoffWeekScores = useMemo(
+    () => (showPlayoffWeekScoresCard
+      ? <PlayoffWeekScoresCard currentWeekOverride={safeWeekForCards} />
+      : null),
+    [showPlayoffWeekScoresCard, safeWeekForCards]
+  );
 
   const offSeasonDesktopSplit = useMemo(() => ({
     left: [
-      ...(showThisWeekCard ? [{ id: 'this-week', node: thisWeek }] : []),
+      ...(showFullThisWeekCard ? [{ id: 'this-week', node: thisWeek }] : []),
       { id: 'trades', node: trades },
       { id: 'waivers', node: waivers },
       { id: 'trending', node: trending },
@@ -93,26 +115,31 @@ export function useHomeCardElements({
     ],
   }), [
     thisWeek, trades, waivers, trending, recap, rookieDraft, leagueHistory, hwangAi,
-    showThisWeekCard,
+    showFullThisWeekCard,
   ]);
 
   const inSeasonDesktopSplit = useMemo(() => ({
     left: [
       { id: 'playoffs', node: playoff },
+      ...(showPlayoffWeekScoresCard ? [{ id: 'auth', node: auth }] : []),
       ...(showTrendCards ? [{ id: 'top-pf', node: topPf }] : []),
       ...(showTrendCards ? [{ id: 'tank', node: tankRace }] : []),
     ],
     right: [
+      ...(showPlayoffWeekScoresCard
+        ? [{ id: 'playoff-week-scores', node: playoffWeekScores }]
+        : []),
       { id: 'hot-team', node: hotTeam },
-      ...(showThisWeekCard ? [{ id: 'this-week', node: thisWeek }] : []),
+      ...(showFullThisWeekCard ? [{ id: 'this-week', node: thisWeek }] : []),
       ...(showBubbleCard ? [{ id: 'bubble', node: bubble }] : []),
       { id: 'last-week', node: lastWeek },
       { id: 'league-history', node: leagueHistory },
       { id: 'hwang-ai', node: hwangAi },
     ],
   }), [
-    playoff, topPf, tankRace, hotTeam, thisWeek, bubble, lastWeek, leagueHistory, hwangAi,
-    showThisWeekCard, showTrendCards, showBubbleCard,
+    playoff, playoffWeekScores, auth, topPf, tankRace, hotTeam, thisWeek, bubble, lastWeek,
+    leagueHistory, hwangAi,
+    showFullThisWeekCard, showPlayoffWeekScoresCard, showTrendCards, showBubbleCard,
   ]);
 
   return {
@@ -131,6 +158,7 @@ export function useHomeCardElements({
     tankRace,
     bubble,
     playoff,
+    playoffWeekScores,
     offSeasonDesktopSplit,
     inSeasonDesktopSplit,
   };

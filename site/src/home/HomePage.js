@@ -102,14 +102,19 @@ function HomePage() {
   const showThisWeekCard = Number.isFinite(weekNum) && weekNum >= 1 && weekNum <= 17;
   const showTrendCards = getCompletedWeeksCount() >= 2;
 
-  // Matchups and the championship are the 2025 bracket. Cumulative seasons
-  // stay on the playoff picture. Week 14 still counts as the regular season
-  // until that week's scoreboard is final (display week advances to 15).
+  // Week 14 is still the picture and the full scorecard. Cumulative seasons
+  // switch to two playoff cards once that week is final: standings and a
+  // short week-score card. Bracket seasons get matchups, then the championship.
   const playoffCards = homePlayoffCards({
     week: effectiveWeekOverride,
     season: CURRENT_YEAR,
   });
-  const { showPlayoffMatchupsCard, showChampionshipCard } = playoffCards;
+  const {
+    showPlayoffMatchupsCard,
+    showChampionshipCard,
+    showCumulativeStandingsCard,
+    showPlayoffWeekScoresCard,
+  } = playoffCards;
   const showBubbleCard = showTrendCards && playoffCards.showBubbleCard;
 
   const cards = useHomeCardElements({
@@ -121,6 +126,8 @@ function HomePage() {
     showBubbleCard,
     showPlayoffMatchupsCard,
     showChampionshipCard,
+    showCumulativeStandingsCard,
+    showPlayoffWeekScoresCard,
   });
 
   const gridRef = useRef(null);
@@ -189,7 +196,7 @@ function HomePage() {
 
   if (isMobile) {
     // Mobile ordering:
-    // 1) Playoffs (picture, matchups, or championship)
+    // 1) Playoffs, then this week's scores once the playoffs start
     // 2) Hot Team Alert
     // 3) On the Bubble (until week 14 is complete)
     // 4) Race for the PF
@@ -202,11 +209,13 @@ function HomePage() {
         {showLoader ? <HomePageLoading exiting={exiting} progress={progress} /> : null}
         <div ref={gridRef} className="home-cards-grid home-cards-grid--single">
           {showWeek1CountdownCard ? <Week1CountdownCard /> : null}
+          {showPlayoffWeekScoresCard ? cards.playoff : null}
+          {showPlayoffWeekScoresCard ? cards.playoffWeekScores : null}
           {cards.auth}
           {!isPwa && isIos ? <IosShortcutNoticeCard /> : null}
-          {cards.playoff}
+          {showPlayoffWeekScoresCard ? null : cards.playoff}
           {cards.hotTeam}
-          {showThisWeekCard ? cards.thisWeek : null}
+          {showThisWeekCard && !showPlayoffWeekScoresCard ? cards.thisWeek : null}
           {showBubbleCard ? cards.bubble : null}
           {showTrendCards ? cards.topPf : null}
           {cards.lastWeek}
@@ -232,7 +241,8 @@ function HomePage() {
         <HomeCardsSplit
           left={cards.inSeasonDesktopSplit.left}
           right={cards.inSeasonDesktopSplit.right}
-          pinnedTopLeft={cards.auth}
+          pinnedTopLeft={showPlayoffWeekScoresCard ? null : cards.auth}
+          stickyIds={showPlayoffWeekScoresCard ? ['playoffs', 'playoff-week-scores'] : []}
           onLayoutReady={onSplitLayoutReady}
           allowRebalance={showLoader}
         />

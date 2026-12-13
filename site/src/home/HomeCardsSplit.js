@@ -59,7 +59,14 @@ function checkSlotsPlaced(leftCol, rightCol, slots, movableIds) {
   });
 }
 
-function HomeCardsSplit({ left, right, pinnedTopLeft, onLayoutReady, allowRebalance = true }) {
+function HomeCardsSplit({
+  left,
+  right,
+  pinnedTopLeft,
+  onLayoutReady,
+  allowRebalance = true,
+  stickyIds = [],
+}) {
   const pinnedPodcast = useMemo(() => <PodcastCard />, []);
   const pinnedCommissionerNote = useMemo(() => <CommissionerNoteCard />, []);
   const preferredKey = cardSetKey(left, right);
@@ -75,9 +82,11 @@ function HomeCardsSplit({ left, right, pinnedTopLeft, onLayoutReady, allowRebala
   const cardsRef = useRef([]);
   const layoutReadyRef = useRef(false);
   const allowRebalanceRef = useRef(allowRebalance);
+  const stickyIdsRef = useRef(stickyIds);
   assignmentRef.current = { leftIds, rightIds };
   cardsRef.current = [...left, ...right];
   allowRebalanceRef.current = allowRebalance;
+  stickyIdsRef.current = stickyIds;
 
   const notifyLayoutReady = useCallback(() => {
     if (layoutReadyRef.current) return;
@@ -147,7 +156,9 @@ function HomeCardsSplit({ left, right, pinnedTopLeft, onLayoutReady, allowRebala
     if (!leftCol || !rightCol) return;
 
     syncSlotsToColumns();
-    const next = balanceHomeColumns(measureColumn(leftCol), measureColumn(rightCol));
+    const next = balanceHomeColumns(measureColumn(leftCol), measureColumn(rightCol), {
+      stickyIds: stickyIdsRef.current,
+    });
     applyBalance(stripPinnedIds(next.leftIds), stripPinnedIds(next.rightIds));
   }, [applyBalance, syncSlotsToColumns]);
 

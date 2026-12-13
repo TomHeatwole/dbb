@@ -40,6 +40,16 @@
 
 /* ── Card chrome ─────────────────────────────────────────────────────────── */
 
+.home-dashboard .home-card.home-card--playoffs {
+  background:
+    linear-gradient(180deg, rgba(236, 201, 75, 0.16), rgba(236, 201, 75, 0.05) 42%, rgba(26, 54, 93, 0) 72%),
+    #1a365d;
+  border-color: rgba(236, 201, 75, 0.78);
+  box-shadow:
+    0 0 0 1px rgba(236, 201, 75, 0.32),
+    0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
 .home-dashboard .home-card {
   --home-card-title-font-size: 1.02rem;
   --home-card-title-margin-bottom: 0.55rem;
@@ -848,6 +858,108 @@
   .home-dashboard .playoff-picture-pts-units {
     display: none;
   }
+}
+
+/* ── Playoff weeks: standings + short score card ─────────────────────────── */
+
+.home-dashboard .playoff-standings-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  column-gap: 0.85rem;
+  row-gap: 0.12rem;
+  align-items: center;
+  margin-top: 0.15rem;
+}
+
+.home-dashboard .playoff-standings-body > .playoff-picture-caption {
+  grid-column: 1 / -1;
+  margin-bottom: 0.2rem;
+}
+
+.home-dashboard .playoff-standings-list {
+  display: contents;
+}
+
+.home-dashboard .playoff-week-scores-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.home-dashboard .playoff-standings-body > .playoff-standings-cols,
+.home-dashboard .playoff-standings-body .playoff-standings-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-width: 0;
+  padding: 0.12rem 0;
+}
+
+.home-dashboard .playoff-standings-body .playoff-standings-row {
+  padding-top: 0.28rem;
+  padding-bottom: 0.28rem;
+  border-radius: 0.45rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.home-dashboard .playoff-standings-cols {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(246, 224, 94, 0.72);
+}
+
+.home-dashboard .playoff-standings-cols span:nth-child(n + 2),
+.home-dashboard .playoff-standings-row > .playoff-picture-pts,
+.home-dashboard .playoff-standings-row > .playoff-standings-win {
+  justify-self: end;
+  text-align: right;
+}
+
+.home-dashboard .playoff-standings-team,
+.home-dashboard .playoff-week-scores-row {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 0.35rem;
+  align-items: center;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.home-dashboard .playoff-week-scores-row {
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+}
+
+.home-dashboard .playoff-standings-row:hover,
+.home-dashboard .playoff-week-scores-row:hover {
+  background: rgba(236, 201, 75, 0.08);
+  text-decoration: none;
+}
+
+.home-dashboard .playoff-standings-row--me {
+  background: rgba(236, 201, 75, 0.1);
+}
+
+.home-dashboard .playoff-standings-win {
+  min-width: 3.1rem;
+  text-align: right;
+  font-size: 0.78rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  color: #f6e05e;
+  text-decoration: none;
+}
+
+.home-dashboard .home-card.playoff-week-scores-card {
+  padding: 0.72rem 0.85rem 0.78rem;
+}
+
+.home-dashboard .playoff-week-scores-card .home-card-title {
+  font-size: 0.92rem;
 }
 
 .home-dashboard .active-playoffs-row,

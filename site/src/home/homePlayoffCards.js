@@ -4,13 +4,17 @@ import { PLAYOFF_FORMAT_BRACKET, playoffFormatForSeason } from '../scenarios/pla
 export const PLAYOFF_START_WEEK = 15;
 export const CHAMPIONSHIP_WEEK = 17;
 
+/** Gold tint + outline. Only the two cumulative playoff-week cards use this. */
+export const PLAYOFF_HOME_CARD_CLASS = 'home-card--playoffs';
+
 /**
  * Which playoff home card to show.
  *
  * The display week is the calendar week, or one ahead once that week's scoreboard
- * is final. Bracket seasons (2025) get head-to-head matchups only after week 14
- * is complete, and the championship card from week 17. Cumulative seasons
- * (2024, 2026+) have no matchups, so the playoff picture stays up.
+ * is final. Week 14 and earlier stay on the picture and the full scorecard.
+ * Cumulative seasons (2024, 2026+) then show two gold cards: the locked top 4
+ * with title odds, and a short card for that week's scores. Bracket seasons
+ * (2025) get matchups, then the championship card in week 17.
  * The bubble stays until week 14 is complete.
  */
 export function homePlayoffCards({ week, season }) {
@@ -18,18 +22,25 @@ export function homePlayoffCards({ week, season }) {
   const weekNum = Number.isFinite(parsed) ? parsed : null;
   const bracket = playoffFormatForSeason(season) === PLAYOFF_FORMAT_BRACKET;
   const week14Complete = weekNum != null && weekNum >= PLAYOFF_START_WEEK;
+  const cumulativePlayoffs = !bracket && week14Complete;
 
   let mode = 'picture';
   if (bracket && weekNum != null && weekNum >= CHAMPIONSHIP_WEEK) {
     mode = 'championship';
   } else if (bracket && week14Complete) {
     mode = 'matchups';
+  } else if (cumulativePlayoffs) {
+    mode = 'standings';
   }
 
   return {
     mode,
     showPlayoffMatchupsCard: mode === 'matchups',
     showChampionshipCard: mode === 'championship',
+    showCumulativeStandingsCard: mode === 'standings',
+    showPlayoffWeekScoresCard: cumulativePlayoffs,
+    playoffChrome: cumulativePlayoffs,
+    playoffCardClass: cumulativePlayoffs ? PLAYOFF_HOME_CARD_CLASS : '',
     showBubbleCard: weekNum == null || !week14Complete,
   };
 }
