@@ -7535,6 +7535,12 @@ html {
     flex-wrap: wrap;
     gap: 0.5rem;
   }
+  /* Percent flex-basis loses to a button's min-content width, so a long
+     team name (DrakeHigginsAchane) kicks its partner onto the next row. */
+  .h2h-web-root .h2h-web-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .h2h-web-card {
     flex: 0 0 calc(50% - 0.5rem);
     padding: 0.6rem 0.8rem;
@@ -7543,6 +7549,11 @@ html {
     justify-content: center;
     text-align: center;
     min-height: 5.58rem; /* slightly larger minimum height for better tap target */
+  }
+  .h2h-web-root .h2h-web-card {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
   }
   .h2h-web-list-anim-shell--collapsed-mobile {
     max-height: 11rem; /* enough for two rows of cards plus spacing and shadows */
@@ -7554,6 +7565,9 @@ html {
   .h2h-web-name {
     font-size: 0.75rem;
     flex-basis: 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     margin-top: 0.02rem; /* tighten gap between top row and name */
     text-align: center;
   }
