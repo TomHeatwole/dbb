@@ -17,7 +17,7 @@ import { trackPageLoad } from '../utils/UsageTracker';
 import './PlayoffPredictionsPage.css';
 
 const TITLE = 'Playoff Predictions – The Hwang Dynasty';
-const DESCRIPTION = 'HProj playoff odds with live scoring for the current week.';
+const DESCRIPTION = 'Hwang Proj playoff odds with live scoring for the current week.';
 function fmtPts(n) {
   if (!Number.isFinite(n)) return '—';
   return n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -324,7 +324,11 @@ function PlayoffPredictionsPage() {
       <PageMeta title={TITLE} description={DESCRIPTION} />
       <InfoPageWrapper
         title="Playoff Predictions"
-        subtitle="HProj through the title — live week included"
+        subtitle={(
+          <span title="Hwang Proj through the title — live week included">
+            HP through the title — live week included
+          </span>
+        )}
       >
         <div className="pp-page">
           {error ? (
@@ -434,7 +438,7 @@ function Results({ field, teamMap, myRosterId }) {
     : '';
   let context;
   if (field.weeksLeft === 0 && !weeks.length) {
-    context = `The regular season is complete. Title odds use HProj draws for weeks 15–17 under current playoff rules. ${liveBlurb}`.trim();
+    context = `The regular season is complete. Title odds use Hwang Proj draws for weeks 15–17 under current playoff rules. ${liveBlurb}`.trim();
   } else if (field.bankedThrough === 0) {
     context = `${Number(field.iterations || 0).toLocaleString()} full-season replays from week 1 through the title game. ${liveBlurb}`.trim();
   } else if (field.liveWeek) {
@@ -583,9 +587,9 @@ function Results({ field, teamMap, myRosterId }) {
           <p className="pp-detail-sub">
             Final 1–{field.bankedThrough} is Tuesday-closed scoring only.
             {field.liveWeek
-              ? ` Live wk ${field.liveWeek} is your lineup on the scoreboard now. The Wk ${field.liveWeek} roll column is the full-week HProj sim (live locks + re-roll). Odds and remaining weeks all include that live week. `
+              ? ` Live wk ${field.liveWeek} is your lineup on the scoreboard now. The Wk ${field.liveWeek} roll column is the full-week Hwang Proj sim (live locks + re-roll). Odds and remaining weeks all include that live week. `
               : ' '}
-            Other week cells are that week’s HProj median with P10–P90 underneath.
+            Other week cells are that week’s Hwang Proj median with P10–P90 underneath.
             P50 path is finalized points plus each remaining week’s median roll (live week uses the sim median, not the live actual).
           </p>
         </header>

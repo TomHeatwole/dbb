@@ -744,15 +744,17 @@ function HprojPage() {
   }, [rosterPlayers, playerPcts]);
 
   const waitingFirstSim = !result;
+  const fullName = projMode === 'live' ? 'Live Proj' : 'Hwang Proj';
+  const shortName = projMode === 'live' ? 'LP' : 'HP';
   const title = teamInfo
-    ? `${teamInfo.teamName} · Week ${week} ${projMode === 'live' ? 'Live Proj' : 'HProj'}`
-    : 'HProj';
+    ? `${teamInfo.teamName} · Week ${week} ${fullName}`
+    : fullName;
 
   const scoresHref = `/Scores/Week${week ? `?week=${week}` : ''}`;
 
   return (
     <InfoPageWrapper
-      title={projMode === 'live' ? 'Live Proj' : 'HProj'}
+      title={<span title={fullName}>{shortName}</span>}
       subtitle={`Week ${week} ${season}`}
       leftHeader={(
         <Link to={scoresHref} className="teams2-back-btn" aria-label="Back to Scores">
@@ -761,7 +763,7 @@ function HprojPage() {
         </Link>
       )}
     >
-      <PageMeta title={title} description="Best-ball HProj lineup for a Hwang roster week" />
+      <PageMeta title={title} description="Best-ball Hwang Proj lineup for a Hwang roster week" />
 
       {teamOptions.length > 0 && (
         <div className="hproj-page-head">
@@ -779,7 +781,7 @@ function HprojPage() {
 
       {missing && (
         <div className="hproj-panel">
-          <p className="hproj-copy">Pick a team to see their week {week} HProj.</p>
+          <p className="hproj-copy">Pick a team to see their week {week} <span title={fullName}>{shortName}</span>.</p>
         </div>
       )}
 
@@ -799,7 +801,7 @@ function HprojPage() {
           label={playersData && !canSimulate
             ? 'Waiting for Sleeper weekly projections…'
             : 'Loading roster…'}
-          ariaLabel="Loading HProj"
+          ariaLabel="Loading Hwang Proj"
         />
       )}
 

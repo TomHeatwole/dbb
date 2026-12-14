@@ -22,7 +22,7 @@ import LoadingState from '../LoadingState';
 import PlayerWeeklyScores from '../players/PlayerWeeklyScores';
 import PositionBadge from '../PositionBadge';
 import { useMyCurrentRosterId, isMyRoster } from '../hooks/useAuthUser';
-import useWeeklyProjectedPoints from '../scores/useWeeklyProjectedPoints';
+import { useWeeklyProjectedPointsState } from '../scores/useWeeklyProjectedPoints';
 import useLeagueHproj from '../scores/useLeagueHproj';
 import useHprojMatchupWinProb from '../scores/useHprojMatchupWinProb';
 import HprojHint from '../scores/HprojHint';
@@ -142,6 +142,10 @@ function MatchupView({
   const [playersTeamMapByWeek, setPlayersTeamMapByWeek] = useState({});
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [internalWinProbScope, setInternalWinProbScope] = useState('season');
+  const [labelsReadyKey, setLabelsReadyKey] = useState(null);
+  const [injuriesReadyKey, setInjuriesReadyKey] = useState(null);
+  const [teamMapReadyKey, setTeamMapReadyKey] = useState(null);
+  const [projOpenForKey, setProjOpenForKey] = useState(null);
 
   const isMobileView = useIsMobile();
   const isCurrentSeason = String(season) === String(CURRENT_YEAR);
@@ -184,15 +188,17 @@ function MatchupView({
     return next;
   }, [playerGameLabelsByWeek, espnStatLines, currentWeekNum]);
   const currentWeekLabels = (labelsByWeek && labelsByWeek[currentWeekNum]) || {};
-  const projectedPtsById = useWeeklyProjectedPoints(season, currentWeekNum);
+  const currentProj = useWeeklyProjectedPointsState(season, currentWeekNum);
+  const projectedPtsById = currentProj.byId;
   const winProbWeek = useMemo(
     () => resolveMatchupWinProbWeek(effectiveWeeks, currentWeekNum),
     [effectiveWeeks, currentWeekNum],
   );
-  const focusWeekProjectedPts = useWeeklyProjectedPoints(
+  const focusProj = useWeeklyProjectedPointsState(
     season,
     winProbWeek != null ? winProbWeek : currentWeekNum,
   );
+  const focusWeekProjectedPts = focusProj.byId;
   const winProbProjectedPts = useMemo(() => {
     if (winProbWeek == null || Number(winProbWeek) === Number(currentWeekNum)) {
       return projectedPtsById;
@@ -251,11 +257,29 @@ function MatchupView({
     ? onWinProbScopeChange
     : (showInternalWinProbToggle ? setInternalWinProbScope : null);
   const hprojWeek = winProbWeek != null ? winProbWeek : currentWeekNum;
+  const projGateKey = `${season}|${team1Id}|${team2Id}|${hprojWeek}`;
+  const labelsReady = labelsReadyKey === projGateKey;
+  const injuriesReady = injuriesReadyKey === projGateKey;
+  const teamMapReady = teamMapReadyKey === projGateKey || !isCurrentSeason || !hasAnyWeeks;
+  const focusWeekDistinct = winProbWeek != null && Number(winProbWeek) !== Number(currentWeekNum);
+  const projectionsLoaded = focusWeekDistinct
+    ? focusProj.loaded && (Object.keys(focusProj.byId || {}).length >= MIN_FOCUS_PROJECTIONS || currentProj.loaded)
+    : currentProj.loaded;
+  const projGateOpen = projOpenForKey === projGateKey;
   const hprojProjectedPts = winProbWeek != null ? winProbProjectedPts : projectedPtsById;
   const hprojLabels = winProbWeek != null ? winProbLabels : currentWeekLabels;
   const hprojScores = winProbWeek != null ? winProbScores : currentWeekScores;
   const hprojInjuries = winProbWeek != null ? winProbInjuries : currentWeekInjuries;
-  const { hprojByRoster, liveProjByRoster, gamesStarted: hprojGamesStarted } = useLeagueHproj({
+  const priorityRosterIds = useMemo(
+    () => [team1Id, team2Id].filter((id) => id != null),
+    [team1Id, team2Id],
+  );
+  const {
+    hprojByRoster,
+    liveProjByRoster,
+    gamesStarted: hprojGamesStarted,
+    settled: hprojSettled,
+  } = useLeagueHproj({
     season,
     week: hprojWeek,
     rosters: teamData?.rosters,
@@ -265,9 +289,10 @@ function MatchupView({
     weekScoresByRoster: hprojScores,
     injuriesMap: hprojInjuries,
     playerIdMap,
-    enabled: hprojEnabled,
+    enabled: hprojEnabled && projGateOpen,
+    priorityRosterIds,
   });
-  const { winProb: matchupWinProb, gamesStarted: matchupWinLive } = useHprojMatchupWinProb({
+  const { winProb: matchupWinProb, gamesStarted: matchupWinLive, settled: winProbSettled } = useHprojMatchupWinProb({
     season,
     week: winProbWeek != null ? winProbWeek : currentWeekNum,
     team1Id,
@@ -279,7 +304,7 @@ function MatchupView({
     weekScoresByRoster: winProbScores,
     injuriesMap: winProbInjuries,
     playerIdMap,
-    enabled: hprojEnabled && winProbWeek != null && team1Id != null && team2Id != null,
+    enabled: hprojEnabled && projGateOpen && winProbWeek != null && team1Id != null && team2Id != null,
     leftOffset: activeWinProbScope === 'season'
       ? (Number(winProbLeftOffset) || 0) + autoLeft + bufferLeft
       : 0,
@@ -439,6 +464,7 @@ function MatchupView({
       return;
     }
     let cancelled = false;
+    const acceptLabels = teamMapReady;
     const seasonYear = Number(season);
     async function loadLabels() {
       const nextLabelsByWeek = {};
@@ -540,6 +566,7 @@ function MatchupView({
       if (!cancelled) {
         setPlayerGameLabelsByWeek(nextLabelsByWeek);
         setWeekCompleteByGames(nextWeekCompleteByGames);
+        if (acceptLabels) setLabelsReadyKey(projGateKey);
       }
     }
 
@@ -560,6 +587,8 @@ function MatchupView({
     team2Id,
     teamData,
     currentWeekNum,
+    teamMapReady,
+    projGateKey,
   ]);
 
   // Load per-player team mapping from weekly players snapshot for each
@@ -568,6 +597,7 @@ function MatchupView({
   useEffect(() => {
     if (!hasAnyWeeks || !isCurrentSeason) {
       setPlayersTeamMapByWeek({});
+      setTeamMapReadyKey(projGateKey);
       return;
     }
     let cancelled = false;
@@ -607,13 +637,14 @@ function MatchupView({
       }
       if (!cancelled) {
         setPlayersTeamMapByWeek(next);
+        setTeamMapReadyKey(projGateKey);
       }
     }
     loadPlayersTeamMaps();
     return () => {
       cancelled = true;
     };
-  }, [season, hasAnyWeeks, effectiveWeeks, isCurrentSeason]);
+  }, [season, hasAnyWeeks, effectiveWeeks, isCurrentSeason, projGateKey]);
 
   // Load injuries per week for all effective weeks so we can show injury
   // badges next to player names in the matchup view, similar to ScoresView.
@@ -701,13 +732,21 @@ function MatchupView({
       }
       if (!cancelled) {
         setInjuriesByWeek(next);
+        setInjuriesReadyKey(projGateKey);
       }
     }
     loadInjuries();
     return () => {
       cancelled = true;
     };
-  }, [season, hasAnyWeeks, effectiveWeeks, playerIdMap]);
+  }, [season, hasAnyWeeks, effectiveWeeks, playerIdMap, projGateKey]);
+
+  useEffect(() => {
+    if (projOpenForKey === projGateKey) return;
+    if (labelsReady && injuriesReady && teamMapReady && projectionsLoaded) {
+      setProjOpenForKey(projGateKey);
+    }
+  }, [projOpenForKey, projGateKey, labelsReady, injuriesReady, teamMapReady, projectionsLoaded]);
 
   // Live polling: when viewing a matchup that includes the current NFL week
   // in the current season, periodically refresh weeksParsedData using the
@@ -907,7 +946,7 @@ function MatchupView({
 
       const ptsNode = (
         <span className="yoffs-matchup-player-pts">
-          <span>{ptsText}</span>
+          <span className="yoffs-matchup-player-score">{ptsText}</span>
           {gameObj.statLine ? (
             <span
               className="scores-lineup-statline"
@@ -1151,7 +1190,14 @@ function MatchupView({
       return acc + (v != null ? Number(v) : 0);
     }, 0);
   };
+  const showProjLoading = hprojEnabled
+    && team1Id != null
+    && team2Id != null
+    && (!projGateOpen || !hprojSettled || !winProbSettled);
   const makeProjChip = (rosterId, value, { dotAfter = false, tipTitle = null } = {}) => {
+    if (showProjLoading) {
+      return <span className="yoffs-matchup-skel yoffs-matchup-skel--chip" aria-hidden="true" />;
+    }
     if (!Number.isFinite(value)) return null;
     const href = hprojPageHref(
       hprojWeek,
@@ -1176,7 +1222,7 @@ function MatchupView({
   const rightWeekVal = currentWeekInView ? weekProjValue(team2Id) : null;
   const leftPrior = priorActual('left');
   const rightPrior = priorActual('right');
-  const cumulativeTip = `Through week ${currentWeekNum}: weeks already played, plus this week's live proj`;
+  const cumulativeTip = `Through week ${currentWeekNum}: weeks already played, plus this week's Live Proj`;
   const useCumulativeChip = currentWeekInView && (leftPrior > 0 || rightPrior > 0 || weekBlocks.length > 1);
   const leftHeaderChip = useCumulativeChip
     ? makeProjChip(team1Id, leftWeekVal != null ? leftPrior + leftWeekVal : null, { tipTitle: cumulativeTip })
@@ -1438,10 +1484,11 @@ function MatchupView({
           )}
         </div>
       </div>
-      {matchupWinProb && !leftIsPlaceholder && !rightIsPlaceholder ? (
+      {hprojEnabled && !leftIsPlaceholder && !rightIsPlaceholder ? (
         <MatchupWinProbLine
-          leftPct={matchupWinProb.leftPct}
-          rightPct={matchupWinProb.rightPct}
+          loading={showProjLoading}
+          leftPct={matchupWinProb && matchupWinProb.leftPct}
+          rightPct={matchupWinProb && matchupWinProb.rightPct}
           live={matchupWinLive}
           scope={activeWinProbScope}
           onScopeChange={activeWinProbScopeChange}

@@ -19,7 +19,7 @@ const COPY = {
     ),
     acro: null,
     body: 'Best-ball P50 for the week: draw residuals for the whole roster, then re-optimize the lineup. Not the sum of the highest-projected starters.',
-    tag: 'hproj',
+    tag: 'HP',
     link: 'Open breakdown →',
   },
   live: {
@@ -36,7 +36,7 @@ const COPY = {
       </>
     ),
     body: 'Best-ball P50 for the week: completed games and Out players lock at their actual score. Live players use current score plus a rolled pregame outcome scaled by time remaining. Unplayed players still get a full residual draw, then the lineup is re-optimized.',
-    tag: 'live proj',
+    tag: 'LP',
     link: 'Open breakdown →',
   },
   sleeper: {

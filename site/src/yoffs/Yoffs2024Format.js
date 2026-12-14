@@ -91,7 +91,7 @@ function PrePlayoffOverview({
                   pct={odds && odds.winPct}
                   count={odds && odds.winCount}
                   total={odds && odds.iterations}
-                  title={`${teamName} HProj title odds this season`}
+                  title={`${teamName} Hwang Proj title odds this season`}
                   className="yoffs-pre-pct yoffs-pre-pct--title"
                 />
               </div>

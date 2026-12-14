@@ -425,7 +425,7 @@ export default function ScoresLineup({
             </div>
           ) : !weekComplete && showHprojCol && gamesStarted ? (
             <div className="scores-lineup-head-col">
-              <span className="scores-lineup-col-label scores-lineup-col-label--live">Live Proj</span>
+              <span className="scores-lineup-col-label scores-lineup-col-label--live" title="Live Proj">LP</span>
               <HprojHint
                 href={hprojHref}
                 value={Number.isFinite(liveProjValue) ? liveProjValue : hprojValue}
@@ -437,7 +437,7 @@ export default function ScoresLineup({
           ) : null}
           {!weekComplete && showHprojCol ? (
             <div className="scores-lineup-head-col">
-              <span className="scores-lineup-col-label scores-lineup-col-label--hproj">HProj</span>
+              <span className="scores-lineup-col-label scores-lineup-col-label--hproj" title="Hwang Proj">HP</span>
               <HprojHint href={hprojHref} value={hprojValue} size="lg" showTag={false} />
             </div>
           ) : !weekComplete && showProjCol ? (

@@ -502,7 +502,7 @@ function Teams2Detail() {
                       pct={rosterHprojOdds?.playoffPct}
                       count={rosterHprojOdds?.playoffMadeCount}
                       total={rosterHprojOdds?.iterations}
-                      title="HProj playoff odds — full breakdown"
+                      title="Hwang Proj playoff odds — full breakdown"
                       className="teams2-stats-value teams2-stats-hproj-link"
                     />
                     <span className="teams2-stats-label">Playoff %</span>
@@ -514,7 +514,7 @@ function Teams2Detail() {
                       pct={rosterHprojOdds?.winPct}
                       count={rosterHprojOdds?.winCount}
                       total={rosterHprojOdds?.iterations}
-                      title="HProj title odds this season"
+                      title="Hwang Proj title odds this season"
                       className="teams2-stats-value teams2-stats-hproj-link"
                     />
                     <span className="teams2-stats-label">Win %</span>

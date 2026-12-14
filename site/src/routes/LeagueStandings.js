@@ -879,7 +879,7 @@ function LeagueStandings() {
                   pct={hprojOddsForRoster && hprojOddsForRoster.playoffPct}
                   count={hprojOddsForRoster && hprojOddsForRoster.playoffMadeCount}
                   total={hprojOddsForRoster && hprojOddsForRoster.iterations}
-                  title="HProj playoff odds"
+                  title="Hwang Proj playoff odds"
                   className="standings-inline-link"
                 />
               </div>
@@ -893,7 +893,7 @@ function LeagueStandings() {
                   pct={hprojOddsForRoster && hprojOddsForRoster.winPct}
                   count={hprojOddsForRoster && hprojOddsForRoster.winCount}
                   total={hprojOddsForRoster && hprojOddsForRoster.iterations}
-                  title="HProj title odds this season"
+                  title="Hwang Proj title odds this season"
                   className="standings-inline-link"
                 />
               </div>
@@ -990,7 +990,7 @@ function LeagueStandings() {
         {showHprojBarCols ? (
           <div className="standings-table-head">
             <div className="standings-table-head-team">
-              <span className="standings-table-head-kicker">HProj odds</span>
+              <span className="standings-table-head-kicker" title="Hwang Proj odds">HP odds</span>
               <Link to={PLAYOFF_PREDICTIONS_PATH} className="standings-table-head-more">
                 Full breakdown →
               </Link>
@@ -1096,14 +1096,14 @@ function LeagueStandings() {
                   pct={hprojOddsByRoster?.[Number(rosterId)]?.playoffPct}
                   count={hprojOddsByRoster?.[Number(rosterId)]?.playoffMadeCount}
                   total={hprojOddsByRoster?.[Number(rosterId)]?.iterations}
-                  title="HProj playoff odds"
+                  title="Hwang Proj playoff odds"
                 />
                 <HprojOddsPctLink
                   loading={hprojOddsLoading}
                   pct={hprojOddsByRoster?.[Number(rosterId)]?.winPct}
                   count={hprojOddsByRoster?.[Number(rosterId)]?.winCount}
                   total={hprojOddsByRoster?.[Number(rosterId)]?.iterations}
-                  title="HProj title odds this season"
+                  title="Hwang Proj title odds this season"
                 />
                 {showPpgColumn ? (
                   <span className="standings-ppg standings-metric-val">

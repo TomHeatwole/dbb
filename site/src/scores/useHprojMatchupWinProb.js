@@ -84,7 +84,9 @@ export default function useHprojMatchupWinProb({
   rightOffset = 0,
 }) {
   const [winProb, setWinProb] = useState(null);
+  const [settled, setSettled] = useState(false);
   const gamesStarted = weekHasStartedGames(playerGameLabels);
+  const ident = `${season}|${week}|${team1Id}|${team2Id}`;
   const futureWeek = isFutureSeasonWeek(season, week);
 
   const leftRoster = useMemo(() => rosterById(rosters, team1Id), [rosters, team1Id]);
@@ -122,9 +124,17 @@ export default function useHprojMatchupWinProb({
 
   useEffect(() => {
     setWinProb(null);
-    if (!enabled) return;
-    if (!leftRoster || !rightRoster || !playersData) return;
-    if (!projectedPtsById || Object.keys(projectedPtsById).length === 0) return;
+    setSettled(false);
+  }, [ident]);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    if (!leftRoster || !rightRoster || !playersData) return undefined;
+    if (!projectedPtsById || Object.keys(projectedPtsById).length === 0) {
+      setWinProb(null);
+      setSettled(true);
+      return undefined;
+    }
 
     let cancelled = false;
     let timeoutId = null;
@@ -155,6 +165,7 @@ export default function useHprojMatchupWinProb({
           return totals.map((t) => t + n);
         };
         setWinProb(hprojMatchupWinProb(add(left, leftOffset), add(right, rightOffset)));
+        setSettled(true);
       }
     }, 0);
 
@@ -176,5 +187,5 @@ export default function useHprojMatchupWinProb({
     rightOffset,
   ]);
 
-  return { winProb, gamesStarted };
+  return { winProb, gamesStarted, settled };
 }

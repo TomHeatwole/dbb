@@ -432,9 +432,11 @@ function ThisWeeksProjectionsCard({ currentWeekOverride = null }) {
                 type="button"
                 className={`this-week-proj-toggle-btn${rankMode === 'projections' ? ' is-active' : ''}`}
                 aria-pressed={rankMode === 'projections'}
+                aria-label="Live Proj"
+                title="Live Proj"
                 onClick={() => setRankMode('projections')}
               >
-                Live Proj
+                LP
               </button>
             </div>
           </div>

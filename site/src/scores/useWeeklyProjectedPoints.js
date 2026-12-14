@@ -7,8 +7,10 @@ import { computeProjectedPointsMap } from './projectionScoring';
  * League-scored Sleeper weekly projections keyed by player_id.
  * Never throws; empty object on failure.
  */
-export default function useWeeklyProjectedPoints(season, week) {
-  const [projectedPtsById, setProjectedPtsById] = useState({});
+export function useWeeklyProjectedPointsState(season, week) {
+  const key = `${season}|${week}`;
+  const [byId, setById] = useState({});
+  const [loadedKey, setLoadedKey] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -21,19 +23,27 @@ export default function useWeeklyProjectedPoints(season, week) {
         if (cancelled) {
           return;
         }
-        const byId = proj && proj.byPlayerId ? proj.byPlayerId : {};
-        setProjectedPtsById(computeProjectedPointsMap(byId, scoring));
+        const raw = proj && proj.byPlayerId ? proj.byPlayerId : {};
+        setById(computeProjectedPointsMap(raw, scoring));
       } catch (err) {
         console.warn('[sleeper-projections] failed to build projected points map', err && err.message ? err.message : err);
         if (!cancelled) {
-          setProjectedPtsById({});
+          setById({});
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadedKey(key);
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [season, week]);
+  }, [season, week, key]);
 
-  return projectedPtsById;
+  return { byId, loaded: loadedKey === key };
+}
+
+export default function useWeeklyProjectedPoints(season, week) {
+  return useWeeklyProjectedPointsState(season, week).byId;
 }

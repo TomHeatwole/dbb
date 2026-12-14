@@ -12,25 +12,32 @@ export default function MatchupWinProbLine({
   onScopeChange = null,
   weekPhrase = 'this week',
   weekToggleLabel = 'This week',
+  loading = false,
 }) {
   const left = Number(leftPct);
   const right = Number(rightPct);
-  if (!Number.isFinite(left) || !Number.isFinite(right)) return null;
+  const ready = Number.isFinite(left) && Number.isFinite(right);
+  if (!loading && !ready) return null;
 
-  const leftHeat = winProbHeat(left);
-  const rightHeat = winProbHeat(right);
+  const leftHeat = ready ? winProbHeat(left) : null;
+  const rightHeat = ready ? winProbHeat(right) : null;
   const seasonScope = scope === 'season';
   const phrase = weekPhrase || 'this week';
-  const label = seasonScope
-    ? `${left}% vs ${right}% chance to lead through ${phrase}`
-    : `${left}% vs ${right}% chance to outscore ${phrase}`;
+  const label = ready
+    ? (seasonScope
+      ? `${left}% vs ${right}% chance to lead through ${phrase}`
+      : `${left}% vs ${right}% chance to outscore ${phrase}`)
+    : 'Loading win probability';
 
   return (
     <div
-      className={`yoffs-matchup-winprob${live ? ' yoffs-matchup-winprob--live' : ''}`}
-      title={live
-        ? `${label}. Live HPROJ: completed / Out players lock; live games scale remaining time.`
-        : `${label}. Pregame HPROJ: residual draws, then best-ball lineup.`}
+      className={`yoffs-matchup-winprob${live && !loading ? ' yoffs-matchup-winprob--live' : ''}${loading ? ' yoffs-matchup-winprob--loading' : ''}`}
+      title={loading
+        ? 'Loading projections'
+        : (live
+          ? `${label}. Live Proj: completed / Out players lock; live games scale remaining time.`
+          : `${label}. Hwang Proj: residual draws, then best-ball lineup.`)}
+      aria-busy={loading ? 'true' : undefined}
     >
       {typeof onScopeChange === 'function' ? (
         <div className="yoffs-matchup-winprob-toggle" role="group" aria-label="Compare">
@@ -52,45 +59,62 @@ export default function MatchupWinProbLine({
           </button>
         </div>
       ) : null}
-      <div className="yoffs-matchup-winprob-pcts">
-        <span
-          className="yoffs-matchup-winprob-pct yoffs-matchup-winprob-pct--left"
-          style={{ color: leftHeat.css, textShadow: leftHeat.glow }}
-        >
-          {left}%
-        </span>
-        <span className="yoffs-matchup-winprob-vs">
-          {live ? <span className="hproj-hint-live-dot" aria-hidden="true" /> : null}
-          vs
-        </span>
-        <span
-          className="yoffs-matchup-winprob-pct yoffs-matchup-winprob-pct--right"
-          style={{ color: rightHeat.css, textShadow: rightHeat.glow }}
-        >
-          {right}%
-        </span>
-      </div>
-      <div
-        className="yoffs-matchup-winprob-bar"
-        role="img"
-        aria-label={label}
-      >
-        <div
-          className="yoffs-matchup-winprob-bar-fill yoffs-matchup-winprob-bar-fill--left"
-          style={{
-            flexGrow: left,
-            background: leftHeat.css,
-          }}
-        />
-        <div className="yoffs-matchup-winprob-bar-break" aria-hidden="true" />
-        <div
-          className="yoffs-matchup-winprob-bar-fill yoffs-matchup-winprob-bar-fill--right"
-          style={{
-            flexGrow: right,
-            background: rightHeat.css,
-          }}
-        />
-      </div>
+      {loading ? (
+        <>
+          <div className="yoffs-matchup-winprob-pcts" aria-hidden="true">
+            <span className="yoffs-matchup-skel yoffs-matchup-skel--pct" />
+            <span className="yoffs-matchup-winprob-vs">vs</span>
+            <span className="yoffs-matchup-skel yoffs-matchup-skel--pct" />
+          </div>
+          <div
+            className="yoffs-matchup-winprob-bar yoffs-matchup-winprob-bar--loading"
+            role="status"
+            aria-label="Loading win probability"
+          />
+        </>
+      ) : (
+        <>
+          <div className="yoffs-matchup-winprob-pcts">
+            <span
+              className="yoffs-matchup-winprob-pct yoffs-matchup-winprob-pct--left"
+              style={{ color: leftHeat.css, textShadow: leftHeat.glow }}
+            >
+              {left}%
+            </span>
+            <span className="yoffs-matchup-winprob-vs">
+              {live ? <span className="hproj-hint-live-dot" aria-hidden="true" /> : null}
+              vs
+            </span>
+            <span
+              className="yoffs-matchup-winprob-pct yoffs-matchup-winprob-pct--right"
+              style={{ color: rightHeat.css, textShadow: rightHeat.glow }}
+            >
+              {right}%
+            </span>
+          </div>
+          <div
+            className="yoffs-matchup-winprob-bar"
+            role="img"
+            aria-label={label}
+          >
+            <div
+              className="yoffs-matchup-winprob-bar-fill yoffs-matchup-winprob-bar-fill--left"
+              style={{
+                flexGrow: left,
+                background: leftHeat.css,
+              }}
+            />
+            <div className="yoffs-matchup-winprob-bar-break" aria-hidden="true" />
+            <div
+              className="yoffs-matchup-winprob-bar-fill yoffs-matchup-winprob-bar-fill--right"
+              style={{
+                flexGrow: right,
+                background: rightHeat.css,
+              }}
+            />
+          </div>
+        </>
+      )}
     </div>
   );
 }
