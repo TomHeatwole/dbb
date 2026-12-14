@@ -18,6 +18,7 @@ import PositionBadge from '../PositionBadge';
  * - onToggleExpanded: function() – toggles expanded state
  * - week: number – week number label for collapsed row
  * - leftTotalText / rightTotalText: string – totals for each team in collapsed row
+ * - leftProj / rightProj: optional nodes shown beside those totals (this week's live proj)
  * - isCurrentWeek: boolean – whether this block corresponds to the current NFL week
  * - leftYetToPlayLabel / leftLiveLabel / rightYetToPlayLabel / rightLiveLabel:
  *   optional strings for activity summary (Yet to Play / Live) under the header
@@ -37,6 +38,8 @@ function MatchupWeekView({
   week = null,
   leftTotalText = '',
   rightTotalText = '',
+  leftProj = null,
+  rightProj = null,
   isCurrentWeek = false,
   leftYetToPlayLabel = '',
   leftLiveLabel = '',
@@ -71,6 +74,7 @@ function MatchupWeekView({
               >
                 {leftTotalText}
               </span>
+              {leftProj}
             </div>
             {isCurrentWeek && (leftYetToPlayLabel || leftLiveLabel) && (
               <div className="yoffs-matchup-activity">
@@ -117,6 +121,7 @@ function MatchupWeekView({
               >
                 {rightTotalText}
               </span>
+              {rightProj}
             </div>
             {isCurrentWeek && (rightYetToPlayLabel || rightLiveLabel) && (
               <div className="yoffs-matchup-activity yoffs-matchup-activity--right">
@@ -153,6 +158,7 @@ function MatchupWeekView({
               >
                 {leftTotalText}
               </span>
+              {leftProj}
           </div>
           {isCurrentWeek && (leftYetToPlayLabel || leftLiveLabel) && (
             <div className="yoffs-matchup-activity">
@@ -199,6 +205,7 @@ function MatchupWeekView({
               >
                 {rightTotalText}
               </span>
+              {rightProj}
           </div>
           {isCurrentWeek && (rightYetToPlayLabel || rightLiveLabel) && (
             <div className="yoffs-matchup-activity yoffs-matchup-activity--right">

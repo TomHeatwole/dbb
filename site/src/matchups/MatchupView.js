@@ -114,6 +114,8 @@ function MatchupView({
   bufferRightText = null,
   headerLeftOverride = null,
   headerRightOverride = null,
+  headerPriorLeft = null,
+  headerPriorRight = null,
   highlightMode = 'default', // 'default' | 'weekly' | 'seasonFinalOnly'
   highlightThreshold = null,
   bufferPlacement = 'before',
@@ -1128,19 +1130,35 @@ function MatchupView({
     };
   });
 
-  const makeWeekProjChip = (rosterId, { dotAfter = false } = {}) => {
+  const weekProjValue = (rosterId) => {
     if (!HPROJ_ON_SCORES || !isCurrentSeason || rosterId == null) return null;
-    const href = hprojPageHref(
-      hprojWeek,
-      { rosterId, ownerName: ownerDisplayName(teamData, rosterId) },
-      hprojFirstNameCounts,
-    );
     const live = liveProjByRoster[String(rosterId)];
     const hproj = hprojByRoster[String(rosterId)];
     const value = hprojGamesStarted
       ? (Number.isFinite(live) ? live : hproj)
       : hproj;
-    if (!href || !Number.isFinite(value)) return null;
+    return Number.isFinite(value) ? value : null;
+  };
+  const priorActual = (side) => {
+    if (weekBlocks.length === 1 && (headerPriorLeft != null || headerPriorRight != null)) {
+      const raw = side === 'left' ? headerPriorLeft : headerPriorRight;
+      return Number(raw) || 0;
+    }
+    const skip = Number(currentWeekNum);
+    return weekBlocks.reduce((acc, block) => {
+      if (Number(block.weekNumber) === skip) return acc;
+      const v = side === 'left' ? block.leftTotalValue : block.rightTotalValue;
+      return acc + (v != null ? Number(v) : 0);
+    }, 0);
+  };
+  const makeProjChip = (rosterId, value, { dotAfter = false, tipTitle = null } = {}) => {
+    if (!Number.isFinite(value)) return null;
+    const href = hprojPageHref(
+      hprojWeek,
+      { rosterId, ownerName: ownerDisplayName(teamData, rosterId) },
+      hprojFirstNameCounts,
+    );
+    if (!href) return null;
     return (
       <HprojHint
         href={href}
@@ -1149,11 +1167,25 @@ function MatchupView({
         variant={hprojGamesStarted ? 'live' : 'hproj'}
         className="yoffs-matchup-week-proj"
         dotAfter={dotAfter}
+        tipTitle={tipTitle}
       />
     );
   };
-  const leftWeekProjChip = makeWeekProjChip(team1Id);
-  const rightWeekProjChip = makeWeekProjChip(team2Id, { dotAfter: true });
+  const currentWeekInView = weekBlocks.some((block) => block.isCurrentWeekBlock);
+  const leftWeekVal = currentWeekInView ? weekProjValue(team1Id) : null;
+  const rightWeekVal = currentWeekInView ? weekProjValue(team2Id) : null;
+  const leftPrior = priorActual('left');
+  const rightPrior = priorActual('right');
+  const cumulativeTip = `Through week ${currentWeekNum}: weeks already played, plus this week's live proj`;
+  const useCumulativeChip = currentWeekInView && (leftPrior > 0 || rightPrior > 0 || weekBlocks.length > 1);
+  const leftHeaderChip = useCumulativeChip
+    ? makeProjChip(team1Id, leftWeekVal != null ? leftPrior + leftWeekVal : null, { tipTitle: cumulativeTip })
+    : makeProjChip(team1Id, weekProjValue(team1Id));
+  const rightHeaderChip = useCumulativeChip
+    ? makeProjChip(team2Id, rightWeekVal != null ? rightPrior + rightWeekVal : null, { dotAfter: true, tipTitle: cumulativeTip })
+    : makeProjChip(team2Id, weekProjValue(team2Id), { dotAfter: true });
+  const leftWeekProjChip = makeProjChip(team1Id, leftWeekVal);
+  const rightWeekProjChip = makeProjChip(team2Id, rightWeekVal);
 
   const leftMeta = resolveTeamMeta(teamData, team1Id);
   const rightMeta = resolveTeamMeta(teamData, team2Id);
@@ -1222,6 +1254,25 @@ function MatchupView({
 
     headerLeftTotal = hasLeft ? leftSum.toFixed(1) : headerLeftTotal;
     headerRightTotal = hasRight ? rightSum.toFixed(1) : headerRightTotal;
+  }
+
+  // Season view passes prior weeks as numbers. Add the live week total from
+  // this view's polled scores so the cumulative header moves without a refresh.
+  if (
+    headerLeftOverride == null &&
+    headerPriorLeft != null &&
+    weekBlocks.length === 1 &&
+    weekBlocks[0].leftTotalValue != null
+  ) {
+    headerLeftTotal = ((Number(headerPriorLeft) || 0) + weekBlocks[0].leftTotalValue).toFixed(1);
+  }
+  if (
+    headerRightOverride == null &&
+    headerPriorRight != null &&
+    weekBlocks.length === 1 &&
+    weekBlocks[0].rightTotalValue != null
+  ) {
+    headerRightTotal = ((Number(headerPriorRight) || 0) + weekBlocks[0].rightTotalValue).toFixed(1);
   }
 
   if (headerLeftOverride != null) {
@@ -1347,7 +1398,7 @@ function MatchupView({
                   {leftMeta.teamName}
                   {isMyRoster(team1Id, myRosterId) ? <span className="me-chip">YOU</span> : null}
                 </span>
-                {leftWeekProjChip}
+                {leftHeaderChip}
               </div>
             </div>
           )}
@@ -1374,7 +1425,7 @@ function MatchupView({
                 </span>
               </div>
               <div className="yoffs-matchup-team-bottom yoffs-matchup-team-bottom--right">
-                {rightWeekProjChip}
+                {rightHeaderChip}
                 <span className="yoffs-bracket-name">
                   {rightMeta.teamName}
                   {isMyRoster(team2Id, myRosterId) ? <span className="me-chip">YOU</span> : null}
@@ -1441,6 +1492,8 @@ function MatchupView({
           week={block.weekNumber}
           leftTotalText={block.leftTotalText}
           rightTotalText={block.rightTotalText}
+          leftProj={block.isCurrentWeekBlock ? leftWeekProjChip : null}
+          rightProj={block.isCurrentWeekBlock ? rightWeekProjChip : null}
           isCurrentWeek={block.isCurrentWeekBlock}
           leftYetToPlayLabel={block.leftYetToPlayLabel}
           leftLiveLabel={block.leftLiveLabel}

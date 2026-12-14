@@ -140,12 +140,8 @@ function SeasonHeadToHeadView({
   const priorRight = priorEnd >= 1 ? sumRange(weekTotals2, 1, priorEnd) : 0;
   const showCompareToggle = priorEnd >= 1;
 
-  const seasonTotal1 = sumRange(weekTotals1, 1, weekN);
-  const seasonTotal2 = sumRange(weekTotals2, 1, weekN);
-  const headerLeftOverride =
-    mode === 'season' ? seasonTotal1.toFixed(1) : null;
-  const headerRightOverride =
-    mode === 'season' ? seasonTotal2.toFixed(1) : null;
+  const headerPriorLeft = mode === 'season' ? bufferTotal1 : null;
+  const headerPriorRight = mode === 'season' ? bufferTotal2 : null;
 
   const handleSelectionChange = (next) => {
     if (onSelectionChange) {
@@ -198,8 +194,8 @@ function SeasonHeadToHeadView({
                 bufferLabel={bufferLabel}
                 bufferLeftText={bufferLeftText}
                 bufferRightText={bufferRightText}
-                headerLeftOverride={headerLeftOverride}
-                headerRightOverride={headerRightOverride}
+                headerPriorLeft={headerPriorLeft}
+                headerPriorRight={headerPriorRight}
                 highlightMode="seasonFinalOnly"
                 highlightThreshold={highlightThreshold}
                 bufferPlacement="after"
