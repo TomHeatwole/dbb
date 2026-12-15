@@ -60,10 +60,6 @@ function CumulativePlayoffCard({ currentWeekOverride = null }) {
     };
   }, []);
 
-  const weeksLabel = picture && picture.weeksCount === 1
-    ? '1 week'
-    : `${picture ? picture.weeksCount : 0} weeks`;
-
   let body = null;
   if (loading) {
     body = (
@@ -85,7 +81,7 @@ function CumulativePlayoffCard({ currentWeekOverride = null }) {
     body = (
       <div className="playoff-standings-body">
         <p className="playoff-picture-caption">
-          Top 4 by season points · through {weeksLabel}
+          Cumulative playoff score
         </p>
         <div className="playoff-standings-cols" aria-hidden="true">
           <span />

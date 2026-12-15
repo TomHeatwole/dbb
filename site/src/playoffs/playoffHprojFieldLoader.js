@@ -12,17 +12,20 @@ import { getSleeperWeeklyProjections } from '../lookups/ProjectionsLookup';
 import { fetchScoresData } from '../lookups/ScoresLookup';
 import { fetchLeagueScoringSettings } from '../lookups/ScoringSettingsLookup';
 import { buildRosterIdToTeamInfoMap, fetchTeamData } from '../lookups/TeamLookup';
-import { isScoreboardWeekHasLiveGame } from '../scores/GamesParser';
+import { isScoreboardWeekComplete, isScoreboardWeekHasLiveGame } from '../scores/GamesParser';
+import { regularSeasonBankedThrough } from '../home/playoffFieldRank';
 import { REG_SEASON_WEEKS } from '../scenarios/simulatorLineup';
 import { CURRENT_YEAR, getCompletedWeeksCount, getCurrentNFLWeek } from '../utils/DateHelper';
 import { PLAYOFF_LAST_WEEK } from './playoffHprojOdds';
 import { runPlayoffHproj } from './runPlayoffHproj';
 
 export const FIELD_CACHE_MS = 10 * 60 * 1000;
-export const FIELD_CACHE_VERSION = 9;
+export const FIELD_CACHE_VERSION = 10;
 
 let fieldCache = null;
 let loadPromise = null;
+/** Set once the current week's scoreboard is known, so the cache key matches the banked field. */
+let bankedThroughOverride = null;
 /** Set during load; peek skips memory cache while a game is live. */
 let nflWeekHasLiveGame = false;
 const progressListeners = new Set();
@@ -48,7 +51,9 @@ function usableCachedView(raw, seasonNum) {
 
 function cacheKeyForSeason(season) {
   const currentWeek = getCurrentNFLWeek(season);
-  const bankedThrough = Math.min(REG_SEASON_WEEKS, getCompletedWeeksCount(season));
+  const bankedThrough = bankedThroughOverride == null
+    ? Math.min(REG_SEASON_WEEKS, getCompletedWeeksCount(season))
+    : bankedThroughOverride;
   return `${FIELD_CACHE_VERSION}:${season}:${bankedThrough}:${currentWeek}`;
 }
 
@@ -158,14 +163,20 @@ async function invalidateNeonPlayoffHprojCache(season) {
 
 async function computePlayoffField(seasonNum, opts = {}) {
   const currentWeek = getCurrentNFLWeek(seasonNum);
-  const bankedThrough = Math.min(REG_SEASON_WEEKS, getCompletedWeeksCount(seasonNum));
-  const cacheKey = cacheKeyForSeason(seasonNum);
 
   reportProgress('Checking for live NFL games…');
   const currentScoreboard = await fetchNflScoreboard(seasonNum, currentWeek, {
     forceUpdate: true,
     maxAgeMs: 15_000,
   }).catch(() => null);
+  const bankedThrough = regularSeasonBankedThrough({
+    completedWeeks: getCompletedWeeksCount(seasonNum),
+    currentWeek,
+    scoreboardComplete: isScoreboardWeekComplete(currentScoreboard),
+    regSeasonWeeks: REG_SEASON_WEEKS,
+  });
+  bankedThroughOverride = bankedThrough;
+  const cacheKey = cacheKeyForSeason(seasonNum);
   const hasLiveGame = isScoreboardWeekHasLiveGame(currentScoreboard);
   nflWeekHasLiveGame = hasLiveGame;
   if (hasLiveGame) {

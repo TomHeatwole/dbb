@@ -2,7 +2,9 @@ import React, { useEffect, useState, useRef } from 'react';
 import YoffsScoresView from './YoffsScoresView';
 import { fetchScoresData } from '../lookups/ScoresLookup';
 import { fetchTeamData } from '../lookups/TeamLookup';
-import { getStandings, getWeekScoreBreakdown, getPlayerSeasonTotalsMap } from '../scores/ScoresParser';
+import { getWeekScoreBreakdown, getPlayerSeasonTotalsMap } from '../scores/ScoresParser';
+import { bestBallTotalsThrough } from '../home/playoffHomeField';
+import { topSeedsFromTotals } from '../home/playoffFieldRank';
 import { StartSitSort } from '../players/StartSitDecider';
 import { fetchPlayersData, fetchPlayerIdMap } from '../lookups/PlayerLookup';
 import { CURRENT_YEAR, getCompletedWeeksCount } from '../utils/DateHelper';
@@ -164,11 +166,9 @@ function Yoffs2025Format({
           return;
         }
 
-        const standingsRegular = getStandings(weeksRegular) || [];
-        const top4Regular = standingsRegular
-          .slice()
-          .sort((a, b) => a.place - b.place)
-          .slice(0, 4);
+        const top4Regular = topSeedsFromTotals(
+          bestBallTotalsThrough(weeksData, players, idMap, 14),
+        );
         const seedIds = top4Regular.map((r) => Number(r.roster_id));
         const seedSet = new Set(seedIds);
 

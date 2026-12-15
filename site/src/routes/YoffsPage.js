@@ -1,7 +1,10 @@
 import React, { useEffect, useState, useRef } from 'react';
 import InfoPageWrapper from '../layout/InfoPageWrapper';
 import { trackPageLoad } from '../utils/UsageTracker';
-import { CURRENT_YEAR, getCompletedWeeksCount, isPreSeason } from '../utils/DateHelper';
+import { CURRENT_YEAR, getCompletedWeeksCount, getCurrentNFLWeek, isPreSeason } from '../utils/DateHelper';
+import { fetchNflScoreboard } from '../lookups/GamesLookup';
+import { isScoreboardWeekComplete } from '../scores/GamesParser';
+import { isPlayoffFieldLocked } from '../home/playoffFieldRank';
 import { PREVIOUS_YEARS } from '../utils/global_constants';
 import PlayoffRulesToolTip from '../yoffs/PlayoffRulesToolTip';
 import Yoffs2024Format from '../yoffs/Yoffs2024Format';
@@ -135,14 +138,35 @@ function YoffsPage() {
   const playoffSeedLockWeek = PLAYOFF_START_WEEK - 1;
   const isCurrentSeason = String(season) === String(CURRENT_YEAR);
   const completedWeeksForSeason = isCurrentSeason ? getCompletedWeeksCount(CURRENT_YEAR) : null;
-  const showPlayoffPictureWarning =
-    isCurrentSeason &&
-    Number.isFinite(completedWeeksForSeason) &&
-    completedWeeksForSeason < playoffSeedLockWeek;
-  const playoffsStarted =
-    !isCurrentSeason ||
-    (Number.isFinite(completedWeeksForSeason) &&
-      completedWeeksForSeason >= PLAYOFF_START_WEEK);
+  const currentWeekNum = isCurrentSeason ? getCurrentNFLWeek(CURRENT_YEAR) : null;
+  const [weekScoreboardComplete, setWeekScoreboardComplete] = useState(false);
+
+  useEffect(() => {
+    if (!isCurrentSeason || currentWeekNum !== playoffSeedLockWeek) {
+      setWeekScoreboardComplete(false);
+      return undefined;
+    }
+    let cancelled = false;
+    fetchNflScoreboard(CURRENT_YEAR, currentWeekNum)
+      .then((board) => {
+        if (!cancelled) setWeekScoreboardComplete(isScoreboardWeekComplete(board));
+      })
+      .catch(() => {
+        if (!cancelled) setWeekScoreboardComplete(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCurrentSeason, currentWeekNum, playoffSeedLockWeek]);
+
+  const playoffFieldLocked = !isCurrentSeason || isPlayoffFieldLocked({
+    completedWeeks: completedWeeksForSeason,
+    currentWeek: currentWeekNum,
+    scoreboardComplete: weekScoreboardComplete,
+    regSeasonWeeks: playoffSeedLockWeek,
+  });
+  const showPlayoffPictureWarning = isCurrentSeason && !playoffFieldLocked;
+  const playoffsStarted = playoffFieldLocked;
 
   // Keep Head-to-Head selection in sync with URL params (back/forward nav).
   useEffect(() => {
@@ -255,6 +279,7 @@ function YoffsPage() {
         showPlayoffPictureWarning={showPlayoffPictureWarning}
         playoffSeedLockWeek={playoffSeedLockWeek}
         playoffsStarted={playoffsStarted}
+        playoffFieldLocked={playoffFieldLocked}
       />
     )
     : (
@@ -267,6 +292,7 @@ function YoffsPage() {
         showPlayoffPictureWarning={showPlayoffPictureWarning}
         playoffSeedLockWeek={playoffSeedLockWeek}
         playoffsStarted={playoffsStarted}
+        playoffFieldLocked={playoffFieldLocked}
         h2hSelectedIds={h2hSelectedIds}
         onH2hSelectedIdsChange={handleHeadToHeadSelectionChange}
       />
@@ -337,9 +363,11 @@ function YoffsPage() {
           </div>
         </div>
       </div>
-      <div className="yoffs-pred-link-row">
-        <Link to={PLAYOFF_PREDICTIONS_PATH}>Playoff Predictions →</Link>
-      </div>
+      {!playoffFieldLocked && (
+        <div className="yoffs-pred-link-row">
+          <Link to={PLAYOFF_PREDICTIONS_PATH}>Playoff Predictions →</Link>
+        </div>
+      )}
       {content}
     </InfoPageWrapper>
     </>

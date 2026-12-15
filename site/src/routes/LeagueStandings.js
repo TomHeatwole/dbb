@@ -19,6 +19,8 @@ import PageMeta from '../PageMeta';
 import LoadingState from '../LoadingState';
 import { useMyRosterId, isMyRoster } from '../hooks/useAuthUser';
 import { loadPlayoffHprojField, oddsByRosterFromField } from '../playoffs/playoffHprojFieldLoader';
+import { bestBallTotalsThrough } from '../home/playoffHomeField';
+import { topSeedsFromTotals } from '../home/playoffFieldRank';
 import {
   PLAYOFF_PREDICTIONS_PATH,
   HprojOddsPctLink,
@@ -232,6 +234,13 @@ function LeagueStandings() {
   const playerSeasonTotalsMap = useMemo(() => {
     return getPlayerSeasonTotalsMap(weeksParsedData);
   }, [weeksParsedData]);
+
+  const bestBallSeedRows = useMemo(() => {
+    if (!weeksParsedData || !playersData || !playerIdMap) return null;
+    const done = String(season) === String(CURRENT_YEAR) ? getCompletedWeeksCount(CURRENT_YEAR) : 17;
+    if (done < 15) return null;
+    return topSeedsFromTotals(bestBallTotalsThrough(weeksParsedData, playersData, playerIdMap, 14));
+  }, [weeksParsedData, playersData, playerIdMap, season]);
 
   // 2025 Bracket top-4 placement (matches /yoffs bracket behavior, including Semis Buffer).
   // Must be defined as a hook before any early returns.
@@ -593,7 +602,9 @@ function LeagueStandings() {
   const usePlayoffLogic = completedWeeks >= 15;
 
   // Determine playoff teams based on first 14 weeks (or current cumulative when playoff logic is off)
-  const top4Source = usePlayoffLogic ? standings14 : standingsCompleted;
+  const top4Source = usePlayoffLogic
+    ? ((bestBallSeedRows && bestBallSeedRows.length) ? bestBallSeedRows : standings14)
+    : standingsCompleted;
   const top4Ids = top4Source
     .slice()
     .sort((a, b) => a.place - b.place)

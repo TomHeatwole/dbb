@@ -18,6 +18,7 @@ import {
 import { collectOutPlayerIds } from '../scores/liveOutlook';
 import { StartSitSort } from '../players/StartSitDecider';
 import { getWeekScoreBreakdown } from '../scores/ScoresParser';
+import { bestBallTotalsThrough } from '../home/playoffHomeField';
 import {
   PLAYOFF_SPOTS,
   opponentsFromProjections,
@@ -268,9 +269,17 @@ export async function runPlayoffHproj(input) {
 
   const season = Number(input.season) || null;
   const playoffFormat = playoffFormatForSeason(season);
+  const bankedByRoster = bestBallTotalsThrough(
+    input.weeksData,
+    input.playersData,
+    input.playerIdMap,
+    bankedThrough,
+  );
   const simTeams = teamWeeks.map((team) => ({
     id: team.roster.roster_id,
-    pointsSoFar: sumBankedPoints(input.weeksData, team.roster.roster_id, bankedThrough),
+    pointsSoFar: bankedByRoster[team.roster.roster_id]
+      ?? bankedByRoster[String(team.roster.roster_id)]
+      ?? sumBankedPoints(input.weeksData, team.roster.roster_id, bankedThrough),
     weeks: team.weeks.map((week) => ({ samples: week.samples })),
     playoffWeeks: team.playoffWeeks.map((week) => ({ samples: week.samples })),
   }));

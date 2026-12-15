@@ -2,7 +2,9 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { fetchScoresData } from '../lookups/ScoresLookup';
 import { fetchTeamData } from '../lookups/TeamLookup';
-import { getStandings, getWeekScoreBreakdown, getPlayerSeasonTotalsMap } from '../scores/ScoresParser';
+import { getWeekScoreBreakdown, getPlayerSeasonTotalsMap } from '../scores/ScoresParser';
+import { bestBallTotalsThrough } from '../home/playoffHomeField';
+import { topSeedsFromTotals } from '../home/playoffFieldRank';
 import useIsMobile from '../hooks/useIsMobile';
 import StandingsRowHeader from '../standings/StandingsRowHeader';
 import { CURRENT_YEAR, getCurrentNFLWeek, isCurrentWeekCompleted } from '../utils/DateHelper';
@@ -112,6 +114,7 @@ function Yoffs2024Format({
   showPlayoffPictureWarning,
   playoffSeedLockWeek,
   playoffsStarted,
+  playoffFieldLocked = false,
   h2hSelectedIds,
   onH2hSelectedIdsChange
 }) {
@@ -185,12 +188,10 @@ function Yoffs2024Format({
           return;
         }
 
-        // Regular season standings used to determine playoff seeds (top 4)
-        const standingsRegular = getStandings(weeksRegular) || [];
-        const top4Regular = standingsRegular
-          .slice()
-          .sort((a, b) => a.place - b.place)
-          .slice(0, 4);
+        // Seeds are the best-ball top 4 through week 14, same as the home card.
+        // Sleeper matchup points are the lineup that was set and can flip the cut
+        // until that week is rescored.
+        const top4Regular = topSeedsFromTotals(bestBallTotalsThrough(weeksData, players, idMap, 14));
         const seedIds = top4Regular.map(r => Number(r.roster_id));
         const seedSet = new Set(seedIds);
         const seedPlaceById = {};
@@ -417,8 +418,7 @@ function Yoffs2024Format({
     };
   }, [season, isCurrentWeekDone, playoffStartWeek, playoffEndWeek]);
 
-  const beforePlayoffs = String(season) === String(CURRENT_YEAR)
-    && getCurrentNFLWeek() < playoffStartWeek;
+  const beforePlayoffs = String(season) === String(CURRENT_YEAR) && !playoffFieldLocked;
 
   useEffect(() => {
     if (!beforePlayoffs) {

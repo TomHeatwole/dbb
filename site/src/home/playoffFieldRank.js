@@ -28,6 +28,64 @@ export function rankLockedPlayoffField(seedTotals, seasonTotals) {
     .map((row, index) => ({ ...row, place: index + 1 }));
 }
 
+/**
+ * How many regular-season weeks are final for seeding and banked odds.
+ * A finished scoreboard counts that week before Tuesday's calendar rollover,
+ * which is the same rule the home playoff cards use.
+ */
+export function regularSeasonBankedThrough({
+  completedWeeks,
+  currentWeek,
+  scoreboardComplete,
+  regSeasonWeeks = PLAYOFF_LOCK_WEEK,
+}) {
+  const completed = Math.max(0, Math.min(regSeasonWeeks, Number(completedWeeks) || 0));
+  const week = Number(currentWeek);
+  if (
+    scoreboardComplete
+    && Number.isFinite(week)
+    && week >= 1
+    && week <= regSeasonWeeks
+  ) {
+    return Math.max(completed, week);
+  }
+  return completed;
+}
+
+/** True once the week-14 field is final: calendar, or that week's scoreboard. */
+export function isPlayoffFieldLocked({
+  completedWeeks,
+  currentWeek,
+  scoreboardComplete,
+  regSeasonWeeks = PLAYOFF_LOCK_WEEK,
+}) {
+  const banked = regularSeasonBankedThrough({
+    completedWeeks,
+    currentWeek,
+    scoreboardComplete,
+    regSeasonWeeks,
+  });
+  const week = Number(currentWeek);
+  return banked >= regSeasonWeeks || (Number.isFinite(week) && week > regSeasonWeeks);
+}
+
+/**
+ * Top seeds from best-ball season totals. `totals` is rosterId → points.
+ * Ties break to the lower roster id, matching the home playoff card.
+ */
+export function topSeedsFromTotals(totals, spots = PLAYOFF_FIELD_SIZE) {
+  return Object.keys(totals || {})
+    .map((id) => Number(id))
+    .filter((id) => Number.isFinite(id))
+    .map((rosterId) => ({
+      roster_id: rosterId,
+      points_scored: roundTenth(totals[rosterId] ?? totals[String(rosterId)]),
+    }))
+    .sort((a, b) => b.points_scored - a.points_scored || a.roster_id - b.roster_id)
+    .slice(0, spots)
+    .map((row, index) => ({ ...row, place: index + 1 }));
+}
+
 export function orderFieldByWeekScore(field, weekPoints) {
   return (field || [])
     .map((row) => ({

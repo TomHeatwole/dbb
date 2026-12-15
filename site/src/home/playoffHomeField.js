@@ -39,6 +39,9 @@ function pointsForWeek(weeksData, players, idMap, seasonTotalsMap, week) {
     if (!Number.isFinite(rid)) return;
     const raw = breakdown[rid];
     let pts = 0;
+    if (typeof entry.points === 'number' && Number.isFinite(entry.points)) {
+      pts = entry.points;
+    }
     if (raw && players && idMap) {
       try {
         const computed = StartSitSort(raw, players, idMap, null, null, seasonTotalsMap);
@@ -46,10 +49,8 @@ function pointsForWeek(weeksData, players, idMap, seasonTotalsMap, week) {
           pts = computed.starterTotal;
         }
       } catch (_) {
-        pts = 0;
+        // Keep the Sleeper matchup total when the best-ball lineup cannot be built.
       }
-    } else if (typeof entry.points === 'number') {
-      pts = entry.points;
     }
     if (Number.isFinite(pts)) {
       totals[rid] = (totals[rid] || 0) + pts;
@@ -58,15 +59,32 @@ function pointsForWeek(weeksData, players, idMap, seasonTotalsMap, week) {
   return totals;
 }
 
-function sumWeeks(weeksData, players, idMap, seasonTotalsMap, throughWeek) {
+function sumWeekRange(weeksData, players, idMap, seasonTotalsMap, startWeek, endWeek) {
   const totals = {};
-  for (let week = 1; week <= throughWeek; week += 1) {
+  const start = Math.max(1, Number(startWeek) || 1);
+  const end = Math.max(0, Number(endWeek) || 0);
+  for (let week = start; week <= end; week += 1) {
     const weekTotals = pointsForWeek(weeksData, players, idMap, seasonTotalsMap, week);
     Object.keys(weekTotals).forEach((rid) => {
       totals[rid] = (totals[rid] || 0) + weekTotals[rid];
     });
   }
   return totals;
+}
+
+function sumWeeks(weeksData, players, idMap, seasonTotalsMap, throughWeek) {
+  return sumWeekRange(weeksData, players, idMap, seasonTotalsMap, 1, throughWeek);
+}
+
+/**
+ * Best-ball points through `throughWeek`, inclusive. Sleeper's matchup `points`
+ * is the lineup that was set; standings and the home playoff card rescore the
+ * optimal lineup. Those diverge on a week that just ended (week 14, 2026:
+ * Davis in, House of Hwang out).
+ */
+export function bestBallTotalsThrough(weeksData, players, idMap, throughWeek) {
+  const seasonTotalsMap = getPlayerSeasonTotalsMap(weeksData);
+  return sumWeeks(weeksData, players, idMap, seasonTotalsMap, throughWeek);
 }
 
 function withTeams(rows, rosters, users) {
@@ -106,11 +124,26 @@ async function fetchCumulativePlayoffHome(season, displayWeek) {
 
   const seasonTotalsMap = getPlayerSeasonTotalsMap(weeksData);
   const seedTotals = sumWeeks(weeksData, players, idMap, seasonTotalsMap, seedWeeks);
-  const seasonTotals = scoreWeeks === seedWeeks
-    ? seedTotals
-    : sumWeeks(weeksData, players, idMap, seasonTotalsMap, scoreWeeks);
+  // Rank and display by weeks 15–17 only. Weeks 1–14 pick the field, then drop out.
+  const playoffStart = PLAYOFF_LOCK_WEEK + 1;
+  const playoffThrough = Math.min(17, Math.max(playoffStart, week));
+  const playoffTotals = {};
+  Object.keys(seedTotals).forEach((id) => {
+    playoffTotals[id] = 0;
+  });
+  const scored = sumWeekRange(
+    weeksData,
+    players,
+    idMap,
+    seasonTotalsMap,
+    playoffStart,
+    playoffThrough,
+  );
+  Object.keys(scored).forEach((rid) => {
+    playoffTotals[rid] = (playoffTotals[rid] || 0) + scored[rid];
+  });
   const field = withTeams(
-    rankLockedPlayoffField(seedTotals, seasonTotals),
+    rankLockedPlayoffField(seedTotals, playoffTotals),
     teamData.rosters,
     teamData.users,
   );
@@ -122,7 +155,7 @@ async function fetchCumulativePlayoffHome(season, displayWeek) {
   );
 
   return {
-    weeksCount: scoreWeeks,
+    weeksCount: Math.max(0, playoffThrough - PLAYOFF_LOCK_WEEK),
     week,
     field,
     weekScores,
@@ -130,7 +163,7 @@ async function fetchCumulativePlayoffHome(season, displayWeek) {
 }
 
 export function loadCumulativePlayoffHome(season, displayWeek) {
-  const key = `${season}:${displayWeek}`;
+  const key = `${season}:${displayWeek}:playoff`;
   if (!homeLoads.has(key)) {
     homeLoads.set(
       key,
