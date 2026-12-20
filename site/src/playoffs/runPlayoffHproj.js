@@ -1,6 +1,8 @@
 /**
- * Build the rest-of-regular-season HProj field and replay it.
- * Weeks 1–14. Top 4 make the playoffs.
+ * Build the remaining-season HProj field and replay it.
+ * Weeks 1–14 decide the top 4. Weeks 15–17 decide the champion.
+ * A live current week locks finished games and scales in-progress ones.
+ * Finished playoff weeks stay at their actual best-ball totals.
  */
 
 import { PLAYOFF_FORMATS, playoffFormatForSeason } from '../scenarios/playoffStandings';
@@ -8,6 +10,7 @@ import { REG_SEASON_WEEKS } from '../scenarios/simulatorLineup';
 import { PLAYOFF_LAST_WEEK } from './playoffHprojOdds';
 import { computeProjectedPointsMap } from '../scores/projectionScoring';
 import { getGameDisplayForTeam, mapPlayersToGames } from '../scores/GamesParser';
+import { mergeEspnStatLinesIntoLabels } from '../scores/overlayEspnLiveScores';
 import {
   hprojPlayerPositions,
   liveScaleFromInProgressGames,
@@ -41,6 +44,17 @@ function rosterPlayerIds(roster) {
   return (roster?.players || []).filter((id) => id && String(id) !== '0');
 }
 
+function weekBestBallTotals(weeksData, players, idMap, week) {
+  const end = bestBallTotalsThrough(weeksData, players, idMap, week);
+  const before = week > 1 ? bestBallTotalsThrough(weeksData, players, idMap, week - 1) : {};
+  const out = {};
+  for (const rid of Object.keys(end || {})) {
+    const pts = (Number(end[rid]) || 0) - (Number(before[rid] ?? before[String(rid)]) || 0);
+    out[rid] = Math.round(pts * 10) / 10;
+  }
+  return out;
+}
+
 function liveLocks(score, labels, outIds, lockOpts) {
   const fromGames = lockedPtsFromCompletedGames(score, labels, lockOpts);
   if (score || !outIds) return fromGames;
@@ -49,9 +63,22 @@ function liveLocks(score, labels, outIds, lockOpts) {
   return locks;
 }
 
-async function labelsForPlayers(playerIds, playersData, playerIdMap, scoreboard) {
+async function labelsForPlayers(
+  playerIds,
+  playersData,
+  playerIdMap,
+  scoreboard,
+  espnStatLines = null,
+  playersTeamMap = null,
+) {
   if (!scoreboard) return {};
-  const mapping = await mapPlayersToGames(playerIds, playersData, playerIdMap, scoreboard, null);
+  const mapping = await mapPlayersToGames(
+    playerIds,
+    playersData,
+    playerIdMap,
+    scoreboard,
+    playersTeamMap,
+  );
   const labels = {};
   for (const pid of playerIds) {
     const item = mapping[pid] || mapping[String(pid)];
@@ -60,9 +87,10 @@ async function labelsForPlayers(playerIds, playersData, playerIdMap, scoreboard)
     const display = ev
       ? getGameDisplayForTeam(ev, teamForWeek)
       : { text: 'BYE', live: false, completed: false };
-    labels[String(pid)] = { ...display, team: teamForWeek || null };
+    const eventId = ev && ev.id != null ? String(ev.id) : (display.eventId || null);
+    labels[String(pid)] = { ...display, team: teamForWeek || null, eventId };
   }
-  return labels;
+  return espnStatLines ? mergeEspnStatLinesIntoLabels(labels, espnStatLines) : labels;
 }
 
 /**
@@ -73,8 +101,11 @@ async function labelsForPlayers(playerIds, playersData, playerIdMap, scoreboard)
  * @param {object} input.playerIdMap
  * @param {object} input.scoring
  * @param {object} [input.injuriesMap]
+ * @param {object} [input.espnStatLines]
+ * @param {Record<number, Record<string, string>>} [input.playersTeamMapByWeek]
  * @param {Array<{ week: number, byPlayerId: object, scoreboard: object|null }>} input.weekBundles
  * @param {number} input.bankedThrough
+ * @param {number} [input.playoffBankedThrough]
  * @param {number} input.currentWeek
  * @param {number} [input.draws]
  * @param {number} [input.iterations]
@@ -84,6 +115,10 @@ async function labelsForPlayers(playerIds, playersData, playerIdMap, scoreboard)
 export async function runPlayoffHproj(input) {
   const rosters = (input.rosters || []).filter((r) => r && r.roster_id != null);
   const bankedThrough = Math.max(0, Math.min(REG_SEASON_WEEKS, Number(input.bankedThrough) || 0));
+  const playoffBankedThrough = Math.max(
+    REG_SEASON_WEEKS,
+    Math.min(PLAYOFF_LAST_WEEK, Number(input.playoffBankedThrough) || REG_SEASON_WEEKS),
+  );
   const currentWeek = Number(input.currentWeek) || bankedThrough;
   const draws = Math.max(40, Number(input.draws) || PLAYOFF_WEEK_DRAWS);
   const iterations = Math.max(1, Number(input.iterations) || PLAYOFF_SEASON_ITERS);
@@ -93,6 +128,8 @@ export async function runPlayoffHproj(input) {
   const playerIdMap = input.playerIdMap || {};
   const scoring = input.scoring || {};
   const injuriesMap = input.injuriesMap || {};
+  const espnStatLines = input.espnStatLines || null;
+  const playersTeamMapByWeek = input.playersTeamMapByWeek || {};
 
   const allIds = [];
   const seen = new Set();
@@ -120,7 +157,14 @@ export async function runPlayoffHproj(input) {
     onProgress(`Reading week ${bundle.week} projections`);
     const rawMap = computeProjectedPointsMap(bundle.byPlayerId || {}, scoring);
     const opponents = opponentsFromProjections(bundle.byPlayerId);
-    const labels = await labelsForPlayers(allIds, playersData, playerIdMap, bundle.scoreboard);
+    const labels = await labelsForPlayers(
+      allIds,
+      playersData,
+      playerIdMap,
+      bundle.scoreboard,
+      bundle.week === currentWeek ? espnStatLines : null,
+      playersTeamMapByWeek[bundle.week] || playersTeamMapByWeek[String(bundle.week)] || null,
+    );
     const resolved = resolveWeekProjection({
       rawMap,
       baseline,
@@ -145,7 +189,14 @@ export async function runPlayoffHproj(input) {
     onProgress(`Reading week ${bundle.week} projections`);
     const rawMap = computeProjectedPointsMap(bundle.byPlayerId || {}, scoring);
     const opponents = opponentsFromProjections(bundle.byPlayerId);
-    const labels = await labelsForPlayers(allIds, playersData, playerIdMap, bundle.scoreboard);
+    const labels = await labelsForPlayers(
+      allIds,
+      playersData,
+      playerIdMap,
+      bundle.scoreboard,
+      bundle.week === currentWeek ? espnStatLines : null,
+      playersTeamMapByWeek[bundle.week] || playersTeamMapByWeek[String(bundle.week)] || null,
+    );
     const resolved = resolveWeekProjection({
       rawMap,
       baseline,
@@ -154,19 +205,21 @@ export async function runPlayoffHproj(input) {
       rosterIds: allIds,
     });
     baseline = resolved.baseline;
+    const finished = bundle.week <= playoffBankedThrough;
+    const live = !finished && bundle.week === currentWeek && weekHasStartedGames(labels);
     playoffPlans.push({
       week: bundle.week,
       map: resolved.map,
       labels,
-      source: resolved.source,
-      carried: resolved.source === 'carried',
+      source: finished ? 'final' : (live ? 'live' : resolved.source),
+      carried: !finished && resolved.source === 'carried',
     });
   }
 
-  const livePlan = weekPlans.find((plan) => plan.source === 'live');
+  const livePlan = [...weekPlans, ...playoffPlans].find((plan) => plan.source === 'live');
   const liveWeek = livePlan ? livePlan.week : null;
   const currentScores = liveWeek
-    ? (getWeekScoreBreakdown(input.weeksData, liveWeek) || {})
+    ? (getWeekScoreBreakdown(input.weeksData, liveWeek, input.rosters) || {})
     : null;
 
   const liveWeekActualByRoster = {};
@@ -203,6 +256,16 @@ export async function runPlayoffHproj(input) {
     }
   }
 
+  const playoffBankedByWeek = {};
+  for (let week = REG_SEASON_WEEKS + 1; week <= playoffBankedThrough; week += 1) {
+    playoffBankedByWeek[week] = weekBestBallTotals(
+      input.weeksData,
+      input.playersData,
+      input.playerIdMap,
+      week,
+    );
+  }
+
   const teamWeeks = rosters.map((roster) => ({
     roster,
     weeks: weekPlans.map((plan) => ({
@@ -223,7 +286,14 @@ export async function runPlayoffHproj(input) {
     const playerIds = rosterPlayerIds(roster);
     const label = input.labelForRoster ? input.labelForRoster(roster) : `Roster ${roster.roster_id}`;
     onProgress(`Week ${plan.week} · ${label}`);
-    const live = key === 'reg' && plan.source === 'live';
+    const target = key === 'reg' ? team.weeks[weekIndex] : team.playoffWeeks[weekIndex];
+    if (plan.source === 'final') {
+      const weekTotals = playoffBankedByWeek[plan.week] || {};
+      const pts = weekTotals[roster.roster_id] ?? weekTotals[String(roster.roster_id)] ?? 0;
+      target.samples = [Math.round((Number(pts) || 0) * 10) / 10];
+      return;
+    }
+    const live = plan.source === 'live';
     const outIds = live
       ? collectOutPlayerIds(playerIds, injuriesMap, playersData, playerIdMap)
       : null;
@@ -242,7 +312,6 @@ export async function runPlayoffHproj(input) {
       iterations: draws,
       seed: `playoff:${roster.roster_id}:w${plan.week}:${plan.source}`,
     });
-    const target = key === 'reg' ? team.weeks[weekIndex] : team.playoffWeeks[weekIndex];
     target.samples = sim.totals && sim.totals.length ? sim.totals : [0];
     await yieldToPaint();
   }
@@ -312,6 +381,7 @@ export async function runPlayoffHproj(input) {
     spots: field.spots,
     playoffFormat,
     playoffFormatLabel: formatMeta.label,
+    playoffBankedThrough,
     cutP50: field.cutP50,
     weeksLeft: weekPlans.length,
     weeks: weekPlans.map((plan) => ({
@@ -321,6 +391,7 @@ export async function runPlayoffHproj(input) {
     })),
     playoffWeeks: playoffPlans.map((plan) => ({
       week: plan.week,
+      source: plan.source,
       carried: plan.carried,
     })),
     rows: field.rows.map((row) => ({

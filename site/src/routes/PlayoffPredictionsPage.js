@@ -344,10 +344,16 @@ function PlayoffPredictionsPage() {
   );
 }
 
+function week14Finished(field) {
+  return Number(field && field.bankedThrough) >= REG_SEASON_WEEKS;
+}
+
 function Results({ field, teamMap, myRosterId }) {
   const [winMode, setWinMode] = useState(WIN_MODES.overall);
   const [selectedFour, setSelectedFour] = useState([]);
-  const [mobileDuoView, setMobileDuoView] = useState(DUO_VIEWS.playoffs);
+  const [mobileDuoView, setMobileDuoView] = useState(
+    week14Finished(field) ? DUO_VIEWS.win : DUO_VIEWS.playoffs,
+  );
 
   const selectorTeams = useMemo(() => (
     (field.rows || []).map((row) => {
@@ -428,8 +434,11 @@ function Results({ field, teamMap, myRosterId }) {
   }, [winMode, selectedFour, field.rows]);
 
   const weeks = Array.isArray(field.weeks) ? field.weeks : [];
-  const anyCarried = weeks.some((week) => week.carried);
-  const anyLive = weeks.some((week) => week.source === 'live');
+  const playoffWeeks = Array.isArray(field.playoffWeeks) ? field.playoffWeeks : [];
+  const anyCarried = weeks.some((week) => week.carried)
+    || playoffWeeks.some((week) => week.carried);
+  const anyLive = weeks.some((week) => week.source === 'live')
+    || playoffWeeks.some((week) => week.source === 'live');
   const firstWeek = weeks.length ? weeks[0].week : null;
   const lastWeek = weeks.length ? weeks[weeks.length - 1].week : null;
 
@@ -438,7 +447,7 @@ function Results({ field, teamMap, myRosterId }) {
     : '';
   let context;
   if (field.weeksLeft === 0 && !weeks.length) {
-    context = `The regular season is complete. Title odds use Hwang Proj draws for weeks 15–17 under current playoff rules. ${liveBlurb}`.trim();
+    context = `The regular season is complete. Title odds use weeks 15–17 under current playoff rules. ${liveBlurb}`.trim();
   } else if (field.bankedThrough === 0) {
     context = `${Number(field.iterations || 0).toLocaleString()} full-season replays from week 1 through the title game. ${liveBlurb}`.trim();
   } else if (field.liveWeek) {

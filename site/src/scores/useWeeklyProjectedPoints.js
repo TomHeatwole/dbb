@@ -44,6 +44,62 @@ export function useWeeklyProjectedPointsState(season, week) {
   return { byId, loaded: loadedKey === key };
 }
 
+/**
+ * League-scored projections for several weeks, keyed by week number.
+ * Empty `weeks` resolves immediately with an empty map.
+ */
+export function useProjectedPointsByWeek(season, weeks) {
+  const weekKey = (Array.isArray(weeks) ? weeks : [])
+    .map(Number)
+    .filter((w) => Number.isFinite(w))
+    .join(',');
+  const key = `${season}|${weekKey}`;
+  const [byWeek, setByWeek] = useState({});
+  const [loadedKey, setLoadedKey] = useState(null);
+
+  useEffect(() => {
+    if (!weekKey) {
+      setByWeek({});
+      setLoadedKey(key);
+      return undefined;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const scoring = await fetchLeagueScoringSettings(season);
+        const nums = weekKey.split(',').map(Number);
+        const entries = await Promise.all(nums.map(async (week) => {
+          const proj = await getSleeperWeeklyProjections(season, week);
+          const raw = proj && proj.byPlayerId ? proj.byPlayerId : {};
+          return [week, computeProjectedPointsMap(raw, scoring)];
+        }));
+        if (cancelled) {
+          return;
+        }
+        const next = {};
+        for (const [week, map] of entries) {
+          next[week] = map;
+        }
+        setByWeek(next);
+      } catch (err) {
+        console.warn('[sleeper-projections] failed to build projected points by week', err && err.message ? err.message : err);
+        if (!cancelled) {
+          setByWeek({});
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadedKey(key);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [season, weekKey, key]);
+
+  return { byWeek, loaded: loadedKey === key };
+}
+
 export default function useWeeklyProjectedPoints(season, week) {
   return useWeeklyProjectedPointsState(season, week).byId;
 }

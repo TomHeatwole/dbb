@@ -449,6 +449,33 @@ export function simulateTeamHproj(opts) {
   return finalizeTeamHproj(ctx, sims);
 }
 
+/** Unsorted team-total draws, in simulation order. */
+export function simulateTeamHprojDraws(opts) {
+  const ctx = prepareTeamHproj(opts);
+  const sims = [];
+  appendHprojSims(ctx, ctx.iterations, sims);
+  return {
+    players: ctx.players.length,
+    totals: sims.map((row) => row.total),
+  };
+}
+
+/** Pair independent week draws by iteration and sum them. */
+export function addHprojDraws(left, right) {
+  if (!Array.isArray(left) || left.length === 0) {
+    return Array.isArray(right) ? right.slice() : [];
+  }
+  if (!Array.isArray(right) || right.length === 0) {
+    return left.slice();
+  }
+  const n = Math.min(left.length, right.length);
+  const out = new Array(n);
+  for (let i = 0; i < n; i += 1) {
+    out[i] = left[i] + right[i];
+  }
+  return out;
+}
+
 function yieldToPaint() {
   return new Promise((resolve) => {
     setTimeout(resolve, 0);

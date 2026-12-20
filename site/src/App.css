@@ -1181,6 +1181,110 @@ button.lineup-mode-info {
     font-size: 0.92rem;
   }
 }
+.yoffs-overview-head,
+.yoffs-overview-metrics {
+  display: grid;
+  grid-template-columns: 4.6rem 5.4rem 4.8rem;
+  column-gap: 0.75rem;
+  align-items: center;
+}
+.yoffs-overview-metrics--no-ppg {
+  grid-template-columns: 4.6rem 4.8rem;
+}
+.yoffs-overview-head {
+  grid-template-columns: minmax(0, 1fr) 4.6rem 5.4rem 4.8rem;
+  padding: 0 0.9rem 0.15rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+.yoffs-overview-head--no-ppg {
+  grid-template-columns: minmax(0, 1fr) 4.6rem 4.8rem;
+}
+.yoffs-overview-head-team {
+  min-width: 0;
+}
+.yoffs-overview-head-win,
+.yoffs-overview-head-ppg,
+.yoffs-overview-head-pts,
+.yoffs-overview-win,
+.yoffs-overview-metrics .standings-ppg,
+.yoffs-overview-metrics .standings-total {
+  justify-self: end;
+  text-align: right;
+}
+.yoffs-overview-head-win {
+  color: #e8c96a;
+  text-decoration: none;
+}
+.yoffs-overview-head-win:hover {
+  color: #f6e05e;
+  text-decoration: underline;
+}
+.yoffs-overview-metrics {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.yoffs-overview-win {
+  font-size: 0.95rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #f6e05e;
+  text-decoration: none;
+}
+.yoffs-overview-win:hover {
+  color: #ffe9a0;
+  text-decoration: underline;
+}
+.yoffs-overview-win.standings-hproj-pct--loading,
+.yoffs-overview-win .standings-hproj-pct--loading {
+  min-width: 1.1rem;
+}
+.standings-list--yoffs-overview .standings-row-header {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.standings-list--yoffs-overview .standings-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.standings-list--yoffs-overview .standings-total,
+.standings-list--yoffs-overview .standings-ppg {
+  position: static !important;
+  top: auto !important;
+  right: auto !important;
+  transform: none !important;
+  margin-left: 0 !important;
+  grid-column: auto !important;
+}
+@media (max-width: 50em) {
+  .yoffs-overview-metrics,
+  .yoffs-overview-metrics--mobile {
+    grid-template-columns: 4.2rem 4.4rem;
+    column-gap: 0.45rem;
+  }
+  .yoffs-overview-head,
+  .yoffs-overview-head--mobile {
+    grid-template-columns: minmax(0, 1fr) 4.2rem 4.4rem;
+    column-gap: 0.45rem;
+  }
+  .yoffs-overview-head {
+    padding: 0 0.7rem 0.1rem;
+    font-size: 0.64rem;
+  }
+  .yoffs-overview-win {
+    font-size: 0.86rem;
+  }
+  .standings-list--yoffs-overview .standings-row-header {
+    padding-right: 0.7rem !important;
+  }
+  .standings-list--yoffs-overview .standings-title {
+    max-width: none !important;
+  }
+}
 .yoffs-mode-label {
   font-weight: 600;
 }
@@ -6498,6 +6602,21 @@ h1.info-title {
 }
 .standings-toggle-icon { display: inline; font-size: 1.1rem; opacity: 0.9; }
 .standings-rank { font-weight: 800; }
+.standings-trophy {
+  margin-left: 0.35rem;
+  font-size: 0.95em;
+}
+.standings-make-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 1.1rem;
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1;
+}
+.standings-make-mark--in { color: #4ade80; }
+.standings-make-mark--out { color: #f87171; }
 .standings-avatar {
   width: 1.75rem;
   height: 1.75rem;
@@ -7045,6 +7164,32 @@ h1.info-title {
   margin-right: auto;
   align-items: flex-start;
 }
+.yoffs-matchup-player-nums {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.06rem;
+  line-height: 1.05;
+}
+.yoffs-matchup-player--right .yoffs-matchup-player-nums {
+  align-items: flex-start;
+}
+.yoffs-matchup-player-projs {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.32rem;
+  font-size: 0.62rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.yoffs-matchup-player-proj {
+  color: #9fb4de;
+}
+.yoffs-matchup-player-live {
+  color: var(--live-proj);
+}
 .yoffs-matchup-player-empty {
   color: #65729e;
   font-style: italic;
@@ -7283,15 +7428,31 @@ html {
     font-size: 0.72rem;
     margin: 0;
   }
-  .mobile-info-container .yoffs-matchup-player-score {
+  .mobile-info-container .yoffs-matchup-player-nums {
     margin-left: auto;
+    align-items: flex-end;
+    max-width: 100%;
+  }
+  .mobile-info-container .yoffs-matchup-player--right .yoffs-matchup-player-nums {
+    margin-left: 0;
+    margin-right: auto;
+    align-items: flex-start;
+  }
+  .mobile-info-container .yoffs-matchup-player-score {
+    margin-left: 0;
+    margin-right: 0;
     font-weight: 800;
     font-variant-numeric: tabular-nums;
     line-height: 1;
   }
-  .mobile-info-container .yoffs-matchup-player--right .yoffs-matchup-player-score {
-    margin-left: 0;
-    margin-right: auto;
+  .mobile-info-container .yoffs-matchup-player-projs {
+    flex-direction: column;
+    align-items: flex-end;
+    font-size: 0.55rem;
+    gap: 0.02rem;
+  }
+  .mobile-info-container .yoffs-matchup-player--right .yoffs-matchup-player-projs {
+    align-items: flex-start;
   }
   .mobile-info-container .yoffs-matchup-player-pts .scores-lineup-statline {
     flex: 1 0 100%;
@@ -7961,7 +8122,11 @@ html {
   }
 
   .standings-list--hproj-cols .standings-total--playoff-desktop {
-    grid-column: unset;
+    grid-column: 3 / 5;
+  }
+
+  .standings-list--hproj-cols .standings-metrics-rail--no-ppg .standings-total--playoff-desktop {
+    grid-column: 3 / 4;
   }
 }
 
@@ -8055,6 +8220,10 @@ html {
     font-size: 0.84rem;
     font-weight: 700;
     color: #b8dafb;
+  }
+
+  .standings-list--hproj-cols .standings-make-mark {
+    justify-self: end;
   }
 
   .standings-list--hproj-cols .standings-ppg.standings-metric-val {

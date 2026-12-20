@@ -1,6 +1,7 @@
 import {
   isPlayoffFieldLocked,
   orderFieldByWeekScore,
+  playoffBankedThrough,
   rankLockedPlayoffField,
   regularSeasonBankedThrough,
   topSeedsFromTotals,
@@ -55,6 +56,29 @@ describe('rankLockedPlayoffField', () => {
       currentWeek: 14,
       scoreboardComplete: false,
     })).toBe(true);
+    expect(isPlayoffFieldLocked({
+      completedWeeks: 14,
+      currentWeek: 15,
+      scoreboardComplete: false,
+    })).toBe(true);
+  });
+
+  it('banks finished playoff weeks without touching the week-14 seed lock', () => {
+    expect(playoffBankedThrough({
+      completedWeeks: 14,
+      currentWeek: 15,
+      scoreboardComplete: false,
+    })).toBe(14);
+    expect(playoffBankedThrough({
+      completedWeeks: 14,
+      currentWeek: 15,
+      scoreboardComplete: true,
+    })).toBe(15);
+    expect(playoffBankedThrough({
+      completedWeeks: 15,
+      currentWeek: 16,
+      scoreboardComplete: false,
+    })).toBe(15);
   });
 
   it('orders that same field by the current week score', () => {

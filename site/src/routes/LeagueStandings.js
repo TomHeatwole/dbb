@@ -20,7 +20,7 @@ import LoadingState from '../LoadingState';
 import { useMyRosterId, isMyRoster } from '../hooks/useAuthUser';
 import { loadPlayoffHprojField, oddsByRosterFromField } from '../playoffs/playoffHprojFieldLoader';
 import { bestBallTotalsThrough } from '../home/playoffHomeField';
-import { topSeedsFromTotals } from '../home/playoffFieldRank';
+import { isPlayoffFieldLocked, topSeedsFromTotals } from '../home/playoffFieldRank';
 import {
   PLAYOFF_PREDICTIONS_PATH,
   HprojOddsPctLink,
@@ -28,6 +28,19 @@ import {
 
 const OG_TITLE = 'Standings – The Hwang Dynasty';
 const OG_DESCRIPTION = '';
+
+function PlayoffMakeMark({ made }) {
+  const label = made ? 'Made the playoffs' : 'Missed the playoffs';
+  return (
+    <span
+      className={`standings-make-mark${made ? ' standings-make-mark--in' : ' standings-make-mark--out'}`}
+      title={label}
+      aria-label={label}
+    >
+      {made ? '✓' : '✕'}
+    </span>
+  );
+}
 
 const allYears = [CURRENT_YEAR, ...Object.keys(PREVIOUS_YEARS)].sort((a, b) => b - a);
 
@@ -79,8 +92,17 @@ function LeagueStandings() {
     return () => { cancelled = true; };
   }, [season, completedWeeksBase, isCurrentSeason]);
 
+  const playoffFieldLocked = !isCurrentSeason || isPlayoffFieldLocked({
+    completedWeeks,
+    currentWeek: getCurrentNFLWeek(season),
+    scoreboardComplete: isCurrentWeekDoneByGames,
+  });
+  const seasonComplete = !isCurrentSeason
+    || Number(completedWeeks) >= 17
+    || (Number(getCurrentNFLWeek(season)) >= 17 && isCurrentWeekDoneByGames);
+
   useEffect(() => {
-    if (season !== CURRENT_YEAR) {
+    if (season !== CURRENT_YEAR || seasonComplete) {
       setHprojOddsByRoster(null);
       setHprojOddsState('idle');
       return undefined;
@@ -106,7 +128,7 @@ function LeagueStandings() {
     return () => {
       cancelled = true;
     };
-  }, [season, loading]);
+  }, [season, loading, seasonComplete]);
 
   useEffect(() => {
     trackPageLoad();
@@ -237,10 +259,9 @@ function LeagueStandings() {
 
   const bestBallSeedRows = useMemo(() => {
     if (!weeksParsedData || !playersData || !playerIdMap) return null;
-    const done = String(season) === String(CURRENT_YEAR) ? getCompletedWeeksCount(CURRENT_YEAR) : 17;
-    if (done < 15) return null;
+    if (!playoffFieldLocked) return null;
     return topSeedsFromTotals(bestBallTotalsThrough(weeksParsedData, playersData, playerIdMap, 14));
-  }, [weeksParsedData, playersData, playerIdMap, season]);
+  }, [weeksParsedData, playersData, playerIdMap, playoffFieldLocked]);
 
   // 2025 Bracket top-4 placement (matches /yoffs bracket behavior, including Semis Buffer).
   // Must be defined as a hook before any early returns.
@@ -599,7 +620,9 @@ function LeagueStandings() {
   const effectiveCompletedWeeks = Math.max(1, completedWeeks);
   const weeksCompletedArr = Array.isArray(weeksParsedData) ? weeksParsedData.slice(0, effectiveCompletedWeeks).filter(Boolean) : [];
   const standingsCompleted = getStandings(weeksCompletedArr) || [];
-  const usePlayoffLogic = completedWeeks >= 15;
+  // Pin the field once week 14 is final. Waiting for completedWeeks >= 15
+  // leaves week 15 live totals in the ranking and can put an eliminated team in 4th.
+  const usePlayoffLogic = playoffFieldLocked;
 
   // Determine playoff teams based on first 14 weeks (or current cumulative when playoff logic is off)
   const top4Source = usePlayoffLogic
@@ -706,7 +729,8 @@ function LeagueStandings() {
 
   const hasAnyExpanded = Object.values(expanded || {}).some(Boolean);
   const showPpgColumn = (season === CURRENT_YEAR) ? (completedWeeks > 1) : (completedWeeks > 0);
-  const showHprojBarCols = season === CURRENT_YEAR && !isMobile;
+  const showHprojBarCols = season === CURRENT_YEAR && !isMobile && !seasonComplete;
+  const showMakeMarks = showHprojBarCols && playoffFieldLocked;
   const hprojOddsLoading = hprojOddsState === 'loading';
 
   function computeCompletedWeeksPpg(weeksArr, rosterId, capWeeks = null) {
@@ -747,6 +771,8 @@ function LeagueStandings() {
     ppg14Completed,
     ppg17Completed,
     showHprojOdds,
+    showMakeMarks,
+    madePlayoffs,
     hprojOddsForRoster,
     hprojOddsState,
   }) {
@@ -836,7 +862,7 @@ function LeagueStandings() {
             )
           )}
 
-          {completedWeeksNumber < 15 ? (
+          {!shouldUsePlayoffLogic ? (
             // Pre-playoffs: only show PF once
             <>
               <div className="stat-label">PF:</div>
@@ -883,16 +909,20 @@ function LeagueStandings() {
 
           {showHprojOdds ? (
             <>
-              <div className="stat-label">Playoff %</div>
+              <div className="stat-label">{showMakeMarks ? 'Playoffs' : 'Playoff %'}</div>
               <div className="stat-v1">
-                <HprojOddsPctLink
-                  loading={hprojOddsLoadingRow}
-                  pct={hprojOddsForRoster && hprojOddsForRoster.playoffPct}
-                  count={hprojOddsForRoster && hprojOddsForRoster.playoffMadeCount}
-                  total={hprojOddsForRoster && hprojOddsForRoster.iterations}
-                  title="Hwang Proj playoff odds"
-                  className="standings-inline-link"
-                />
+                {showMakeMarks ? (
+                  <PlayoffMakeMark made={!!madePlayoffs} />
+                ) : (
+                  <HprojOddsPctLink
+                    loading={hprojOddsLoadingRow}
+                    pct={hprojOddsForRoster && hprojOddsForRoster.playoffPct}
+                    count={hprojOddsForRoster && hprojOddsForRoster.playoffMadeCount}
+                    total={hprojOddsForRoster && hprojOddsForRoster.iterations}
+                    title="Hwang Proj playoff odds"
+                    className="standings-inline-link"
+                  />
+                )}
               </div>
               <div className="stat-v2" />
               <div className="stat-v3" />
@@ -1012,9 +1042,15 @@ function LeagueStandings() {
                 + (showPpgColumn ? '' : ' standings-metrics-rail--no-ppg')
               }
             >
-              <Link to={PLAYOFF_PREDICTIONS_PATH} className="standings-metric-head standings-metric-head--link" title="Chance to finish top four">
-                Make it
-              </Link>
+              {showMakeMarks ? (
+                <span className="standings-metric-head" title="Made the playoffs">
+                  Make it
+                </span>
+              ) : (
+                <Link to={PLAYOFF_PREDICTIONS_PATH} className="standings-metric-head standings-metric-head--link" title="Chance to finish top four">
+                  Make it
+                </Link>
+              )}
               <Link to={PLAYOFF_PREDICTIONS_PATH} className="standings-metric-head standings-metric-head--link" title="Win the title if you make the cut">
                 Win it
               </Link>
@@ -1036,7 +1072,10 @@ function LeagueStandings() {
           // Display metrics: PPG should use only completed weeks; if none, show N/A
           // Only compute for header display - expanded stats computed separately when expanded
           const hasCompletedWeeks = completedWeeks > 0;
-          const ppgValue = hasCompletedWeeks && weeksParsedData ? computeCompletedWeeksPpg(weeksParsedData, rosterId, 17) : null;
+          const ppgCap = usePlayoffLogic && !isPlayoff ? 14 : 17;
+          const ppgValue = hasCompletedWeeks && weeksParsedData
+            ? computeCompletedWeeksPpg(usePlayoffLogic && !isPlayoff ? weeksFirst14 : weeksParsedData, rosterId, ppgCap)
+            : null;
 
           // Compute cheap lookups needed for header (used regardless of expansion)
           const place14 = getPlace(standings14, rosterId);
@@ -1062,7 +1101,11 @@ function LeagueStandings() {
               : placeCompleted;
             ({ high, low } = computeHighLow(rosterId, weeksParsedData, completedWeeks));
             playoffPts = usePlayoffLogic && isPlayoff ? roundToTenth(sumPointsForWeeks(weeks15to17, rosterId)) : null;
-            completedPlayoffWeeks = usePlayoffLogic && isPlayoff ? (isCurrentSeason ? Math.max(0, Math.min(3, completedWeeks - 14)) : 3) : 0;
+            completedPlayoffWeeks = usePlayoffLogic && isPlayoff
+              ? (isCurrentSeason
+                ? Math.max(0, Math.min(3, Math.max(completedWeeks, getCurrentNFLWeek()) - 14))
+                : 3)
+              : 0;
             playoffPpg = usePlayoffLogic && isPlayoff && completedPlayoffWeeks > 0
               ? Math.round((sumPointsForWeeks(weeks15to17.slice(0, completedPlayoffWeeks), rosterId) / completedPlayoffWeeks) * 10) / 10
               : null;
@@ -1085,16 +1128,47 @@ function LeagueStandings() {
             );
           } else {
             rightHeaderContent = usePlayoffLogic && isPlayoff ? (
-              <>
-                {showPpgColumn ? (
-                  <span className="standings-ppg standings-ppg--playoff-mobile">
+              showHprojBarCols ? (
+                <div
+                  className={
+                    'standings-metrics-rail'
+                    + (showPpgColumn ? '' : ' standings-metrics-rail--no-ppg')
+                  }
+                >
+                  {showMakeMarks ? (
+                    <PlayoffMakeMark made={isTop4Highlight} />
+                  ) : (
+                    <HprojOddsPctLink
+                      loading={hprojOddsLoading}
+                      pct={hprojOddsByRoster?.[Number(rosterId)]?.playoffPct}
+                      count={hprojOddsByRoster?.[Number(rosterId)]?.playoffMadeCount}
+                      total={hprojOddsByRoster?.[Number(rosterId)]?.iterations}
+                      title="Hwang Proj playoff odds"
+                    />
+                  )}
+                  <HprojOddsPctLink
+                    loading={hprojOddsLoading}
+                    pct={hprojOddsByRoster?.[Number(rosterId)]?.winPct}
+                    count={hprojOddsByRoster?.[Number(rosterId)]?.winCount}
+                    total={hprojOddsByRoster?.[Number(rosterId)]?.iterations}
+                    title="Hwang Proj title odds this season"
+                  />
+                  <span className="standings-total standings-total--playoff-desktop standings-metric-val">
                     Playoffs: {roundToTenth(row.points_scored).toFixed(1)} pts
                   </span>
-                ) : null}
-                <span className="standings-total standings-total--playoff-desktop">
-                  Playoffs: {roundToTenth(row.points_scored).toFixed(1)} pts
-                </span>
-              </>
+                </div>
+              ) : (
+                <>
+                  {showPpgColumn ? (
+                    <span className="standings-ppg standings-ppg--playoff-mobile">
+                      Playoffs: {roundToTenth(row.points_scored).toFixed(1)} pts
+                    </span>
+                  ) : null}
+                  <span className="standings-total standings-total--playoff-desktop">
+                    Playoffs: {roundToTenth(row.points_scored).toFixed(1)} pts
+                  </span>
+                </>
+              )
             ) : showHprojBarCols ? (
               <div
                 className={
@@ -1102,13 +1176,17 @@ function LeagueStandings() {
                   + (showPpgColumn ? '' : ' standings-metrics-rail--no-ppg')
                 }
               >
-                <HprojOddsPctLink
-                  loading={hprojOddsLoading}
-                  pct={hprojOddsByRoster?.[Number(rosterId)]?.playoffPct}
-                  count={hprojOddsByRoster?.[Number(rosterId)]?.playoffMadeCount}
-                  total={hprojOddsByRoster?.[Number(rosterId)]?.iterations}
-                  title="Hwang Proj playoff odds"
-                />
+                {showMakeMarks ? (
+                  <PlayoffMakeMark made={isTop4Highlight} />
+                ) : (
+                  <HprojOddsPctLink
+                    loading={hprojOddsLoading}
+                    pct={hprojOddsByRoster?.[Number(rosterId)]?.playoffPct}
+                    count={hprojOddsByRoster?.[Number(rosterId)]?.playoffMadeCount}
+                    total={hprojOddsByRoster?.[Number(rosterId)]?.iterations}
+                    title="Hwang Proj playoff odds"
+                  />
+                )}
                 <HprojOddsPctLink
                   loading={hprojOddsLoading}
                   pct={hprojOddsByRoster?.[Number(rosterId)]?.winPct}
@@ -1154,6 +1232,7 @@ function LeagueStandings() {
                 avatarUrl={avatarUrl}
                 teamName={teamName}
                 isMe={isMyRoster(rosterId, myRosterId)}
+                isChampion={seasonComplete && idx === 0}
                 rightContent={rightHeaderContent}
               />
               {isExpanded && (
@@ -1186,7 +1265,9 @@ function LeagueStandings() {
                     completedWeeksNumber: effectiveCompletedWeeks,
                     ppg14Completed,
                     ppg17Completed,
-                    showHprojOdds: season === CURRENT_YEAR,
+                    showHprojOdds: season === CURRENT_YEAR && !seasonComplete,
+                    showMakeMarks: playoffFieldLocked,
+                    madePlayoffs: isTop4Highlight,
                     hprojOddsForRoster: hprojOddsByRoster
                       ? hprojOddsByRoster[Number(rosterId)] || null
                       : null,

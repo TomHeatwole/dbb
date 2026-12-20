@@ -132,6 +132,19 @@ describe('simulatePlayoffField', () => {
     expect(a.winPct).toBeLessThan(5);
   });
 
+  it('keeps a finished playoff week locked at its actual total', () => {
+    const field = simulatePlayoffField([
+      { id: 1, pointsSoFar: 100, weeks: [], playoffWeeks: [{ samples: [180] }, { samples: [10] }, { samples: [10] }] },
+      { id: 2, pointsSoFar: 90, weeks: [], playoffWeeks: [{ samples: [100] }, { samples: [40] }, { samples: [40] }] },
+      { id: 3, pointsSoFar: 80, weeks: [], playoffWeeks: [{ samples: [20] }, { samples: [5] }, { samples: [5] }] },
+      { id: 4, pointsSoFar: 70, weeks: [], playoffWeeks: [{ samples: [20] }, { samples: [5] }, { samples: [5] }] },
+    ], { iterations: 200, spots: 4, format: 'cumulative', seed: 'banked-week' });
+    const a = field.rows.find((row) => row.id === 1);
+    const b = field.rows.find((row) => row.id === 2);
+    expect(a.winPct).toBeGreaterThan(95);
+    expect(b.winPct).toBeLessThan(5);
+  });
+
   it('computes win odds conditional on making the playoffs', () => {
     const three = (value) => [{ samples: [value] }, { samples: [value] }, { samples: [value] }];
     const field = simulatePlayoffField([

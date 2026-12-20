@@ -242,6 +242,17 @@ export function isScoreboardWeekHasLiveGame(scoreboardJson) {
   });
 }
 
+/** True once any game this week is live or final, so title odds must use scores. */
+export function isScoreboardWeekHasStartedGame(scoreboardJson) {
+  if (!scoreboardJson) return false;
+  const events = extractEvents(scoreboardJson);
+  if (!events.length) return false;
+  return events.some((ev) => {
+    const s = eventState(ev);
+    return Boolean(s) && s !== 'pre' && s !== 'pregame';
+  });
+}
+
 function isWeekFuture(scoreboardJson) {
   const events = extractEvents(scoreboardJson);
   if (!events.length) { return false; }

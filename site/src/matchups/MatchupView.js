@@ -22,17 +22,41 @@ import LoadingState from '../LoadingState';
 import PlayerWeeklyScores from '../players/PlayerWeeklyScores';
 import PositionBadge from '../PositionBadge';
 import { useMyCurrentRosterId, isMyRoster } from '../hooks/useAuthUser';
-import { useWeeklyProjectedPointsState } from '../scores/useWeeklyProjectedPoints';
+import { useProjectedPointsByWeek, useWeeklyProjectedPointsState } from '../scores/useWeeklyProjectedPoints';
 import useLeagueHproj from '../scores/useLeagueHproj';
 import useHprojMatchupWinProb from '../scores/useHprojMatchupWinProb';
 import HprojHint from '../scores/HprojHint';
 import MatchupWinProbLine from './MatchupWinProbLine';
 import { computeWeeklyTotals } from './matchupWeekTotals';
 import { resolveMatchupWinProbWeek, sumRange } from './matchupWinProbWeek';
+import { maskByes } from '../playoffs/playoffHprojOdds';
 import { hprojPageHref, ownerFirstNameCounts } from '../scores/hprojTeamSim';
 import { HPROJ_ON_SCORES } from '../utils/featureToggles';
+import { annotateProjectionSources } from '../scores/projectionScoring';
 
 const MIN_FOCUS_PROJECTIONS = 40;
+
+function attachPlayerProjections(breakdown, projectedPtsById, labels, injuriesCtx) {
+  if (!breakdown || !projectedPtsById || Object.keys(projectedPtsById).length === 0) {
+    return breakdown;
+  }
+  const annotated = annotateProjectionSources(breakdown, labels, projectedPtsById, injuriesCtx);
+  if (!annotated) return breakdown;
+  const restorePts = (original, next) => (next || []).map((player, index) => {
+    const prev = original && original[index];
+    if (!player || !prev) return player;
+    return { ...player, pts: prev.pts };
+  });
+  return {
+    ...breakdown,
+    starters: restorePts(breakdown.starters, annotated.starters),
+    bench: restorePts(breakdown.bench, annotated.bench),
+  };
+}
+
+function fmtProjNum(n) {
+  return Number(n).toFixed(1);
+}
 
 function resolveTeamMeta(teamData, rosterId) {
   if (rosterId == null) {
@@ -139,6 +163,10 @@ function MatchupView({
   const [error, setError] = useState(null);
   const [scoresError, setScoresError] = useState(null);
   const [gridExpandedByWeek, setGridExpandedByWeek] = useState({});
+  const expandedOverrideKey = Array.isArray(expandedWeeksOverride)
+    ? `override:${expandedWeeksOverride.map((w) => Number(w)).join(',')}`
+    : 'auto';
+  const expandedOverrideKeyRef = useRef(expandedOverrideKey);
   const [playersTeamMapByWeek, setPlayersTeamMapByWeek] = useState({});
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [internalWinProbScope, setInternalWinProbScope] = useState('season');
@@ -244,12 +272,25 @@ function MatchupView({
     && matchupWindowStart != null
     && autoPriorEnd != null
     && autoPriorEnd >= matchupWindowStart;
+  const remainingWinProbWeeks = useMemo(() => {
+    if (winProbWeek == null) return [];
+    return effectiveWeeks
+      .map(Number)
+      .filter((w) => Number.isFinite(w) && w > Number(winProbWeek))
+      .sort((a, b) => a - b);
+  }, [effectiveWeeks, winProbWeek]);
+  const remainingProj = useProjectedPointsByWeek(
+    season,
+    hprojEnabled ? remainingWinProbWeeks : [],
+  );
   const autoLeft = autoHasPrior ? sumRange(autoWeekTotals1, matchupWindowStart, autoPriorEnd) : 0;
   const autoRight = autoHasPrior ? sumRange(autoWeekTotals2, matchupWindowStart, autoPriorEnd) : 0;
   const bufferLeft = playoffBufferSide === 'left' ? (Number(playoffBufferAmount) || 0) : 0;
   const bufferRight = playoffBufferSide === 'right' ? (Number(playoffBufferAmount) || 0) : 0;
   const hasBufferOffset = bufferLeft > 0 || bufferRight > 0;
-  const showInternalWinProbToggle = !parentControlsWinProbScope && (autoHasPrior || hasBufferOffset);
+  const autoHasRemaining = !parentControlsWinProbScope && remainingWinProbWeeks.length > 0;
+  const showInternalWinProbToggle = !parentControlsWinProbScope
+    && (autoHasPrior || hasBufferOffset || autoHasRemaining);
   const activeWinProbScope = parentControlsWinProbScope
     ? winProbScope
     : (showInternalWinProbToggle ? internalWinProbScope : 'week');
@@ -270,6 +311,33 @@ function MatchupView({
   const hprojLabels = winProbWeek != null ? winProbLabels : currentWeekLabels;
   const hprojScores = winProbWeek != null ? winProbScores : currentWeekScores;
   const hprojInjuries = winProbWeek != null ? winProbInjuries : currentWeekInjuries;
+  const remainingWinProbReady = remainingWinProbWeeks.length === 0 || remainingProj.loaded;
+  const extraWinProbWeeks = useMemo(() => {
+    if (activeWinProbScope !== 'season' || remainingWinProbWeeks.length === 0 || !remainingProj.loaded) {
+      return null;
+    }
+    return remainingWinProbWeeks.map((w) => {
+      const labels = (labelsByWeek && labelsByWeek[w]) || {};
+      const raw = remainingProj.byWeek[w] || remainingProj.byWeek[String(w)] || {};
+      const masked = maskByes(raw, { labels });
+      const usable = Object.keys(masked).length;
+      const fallback = maskByes(winProbProjectedPts, { labels });
+      return {
+        week: w,
+        projectedPtsById: usable >= MIN_FOCUS_PROJECTIONS ? masked : fallback,
+        playerGameLabels: labels,
+        injuriesMap: (injuriesByWeek && injuriesByWeek[w]) || {},
+      };
+    });
+  }, [
+    activeWinProbScope,
+    remainingWinProbWeeks,
+    remainingProj.loaded,
+    remainingProj.byWeek,
+    labelsByWeek,
+    winProbProjectedPts,
+    injuriesByWeek,
+  ]);
   const priorityRosterIds = useMemo(
     () => [team1Id, team2Id].filter((id) => id != null),
     [team1Id, team2Id],
@@ -304,13 +372,15 @@ function MatchupView({
     weekScoresByRoster: winProbScores,
     injuriesMap: winProbInjuries,
     playerIdMap,
-    enabled: hprojEnabled && projGateOpen && winProbWeek != null && team1Id != null && team2Id != null,
+    enabled: hprojEnabled && projGateOpen && winProbWeek != null && team1Id != null && team2Id != null
+      && (activeWinProbScope !== 'season' || remainingWinProbReady),
     leftOffset: activeWinProbScope === 'season'
       ? (Number(winProbLeftOffset) || 0) + autoLeft + bufferLeft
       : 0,
     rightOffset: activeWinProbScope === 'season'
       ? (Number(winProbRightOffset) || 0) + autoRight + bufferRight
       : 0,
+    extraWeeks: extraWinProbWeeks,
   });
   overlayCtxRef.current = { playerIdMap, playersData };
 
@@ -323,15 +393,18 @@ function MatchupView({
     if (!hasAnyWeeks) {
       return;
     }
+    const overrideChanged = expandedOverrideKeyRef.current !== expandedOverrideKey;
+    expandedOverrideKeyRef.current = expandedOverrideKey;
     setGridExpandedByWeek((prev) => {
-      const next = { ...prev };
-      const hasOverride = Array.isArray(expandedWeeksOverride);
+      const next = overrideChanged ? {} : { ...prev };
+      const hasOverride = expandedOverrideKey.startsWith('override:');
+      const overrideWeeks = hasOverride
+        ? expandedOverrideKey.slice('override:'.length).split(',').filter(Boolean).map(Number)
+        : [];
       effectiveWeeks.forEach((w) => {
         if (!Object.prototype.hasOwnProperty.call(next, w)) {
           if (hasOverride) {
-            next[w] = expandedWeeksOverride.some(
-              (ow) => Number(ow) === Number(w)
-            );
+            next[w] = overrideWeeks.some((ow) => ow === Number(w));
           } else {
             const isCurrentWeekForDisplay =
               isCurrentSeason && Number(w) === Number(currentWeekNum);
@@ -354,7 +427,7 @@ function MatchupView({
 
       return next;
     });
-  }, [hasAnyWeeks, effectiveWeeks, isCurrentSeason, currentWeekNum, expandedWeeksOverride]);
+  }, [hasAnyWeeks, effectiveWeeks, isCurrentSeason, currentWeekNum, expandedOverrideKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -944,9 +1017,31 @@ function MatchupView({
         </span>
       );
 
+      const pregameProj = typeof slot.projPts === 'number' && Number.isFinite(slot.projPts)
+        ? slot.projPts
+        : null;
+      const liveProj = typeof slot.currentExpected === 'number' && Number.isFinite(slot.currentExpected)
+        ? slot.currentExpected
+        : null;
+      const showLiveProj = slot.ptsSource === 'live' && liveProj != null;
+      const showPregameProj = pregameProj != null && gameObj.text !== 'BYE';
+      const projNums = (showPregameProj || showLiveProj) ? (
+        <span className="yoffs-matchup-player-projs">
+          {showPregameProj ? (
+            <span className="yoffs-matchup-player-proj" title="Projection">{fmtProjNum(pregameProj)}</span>
+          ) : null}
+          {showLiveProj ? (
+            <span className="yoffs-matchup-player-live" title="Live Proj">{fmtProjNum(liveProj)} LP</span>
+          ) : null}
+        </span>
+      ) : null;
+
       const ptsNode = (
         <span className="yoffs-matchup-player-pts">
-          <span className="yoffs-matchup-player-score">{ptsText}</span>
+          <span className="yoffs-matchup-player-nums">
+            <span className="yoffs-matchup-player-score">{ptsText}</span>
+            {projNums}
+          </span>
           {gameObj.statLine ? (
             <span
               className="scores-lineup-statline"
@@ -1035,14 +1130,21 @@ function MatchupView({
     const injuriesForWeek =
       (injuriesByWeek && injuriesByWeek[w]) || {};
 
-    const breakdown1 =
-      raw1 && playersData && playerIdMap
-        ? StartSitSort(raw1, playersData, playerIdMap, labelsForWeek, injuriesForWeek, playerSeasonTotalsMap)
-        : null;
-    const breakdown2 =
-      raw2 && playersData && playerIdMap
-        ? StartSitSort(raw2, playersData, playerIdMap, labelsForWeek, injuriesForWeek, playerSeasonTotalsMap)
-        : null;
+    const projMapForWeek = Number(w) === Number(currentWeekNum)
+      ? projectedPtsById
+      : (winProbWeek != null && Number(w) === Number(winProbWeek) ? focusWeekProjectedPts : null);
+    const projInjuries = {
+      injuriesMap: injuriesForWeek,
+      playersData,
+      playerIdMap,
+    };
+    const sortWeek = (raw) => {
+      if (!raw || !playersData || !playerIdMap) return null;
+      const sorted = StartSitSort(raw, playersData, playerIdMap, labelsForWeek, injuriesForWeek, playerSeasonTotalsMap);
+      return attachPlayerProjections(sorted, projMapForWeek, labelsForWeek, projInjuries);
+    };
+    const breakdown1 = sortWeek(raw1);
+    const breakdown2 = sortWeek(raw2);
 
     const starters1 =
       breakdown1 && Array.isArray(breakdown1.starters)
@@ -1494,6 +1596,11 @@ function MatchupView({
           onScopeChange={activeWinProbScopeChange}
           weekPhrase={winProbIsCurrentWeek || winProbWeek == null ? 'this week' : `week ${winProbWeek}`}
           weekToggleLabel={winProbIsCurrentWeek || winProbWeek == null ? 'This week' : `Week ${winProbWeek}`}
+          seasonPhrase={
+            remainingWinProbWeeks.length > 0 && matchupWindowStart != null
+              ? `weeks ${matchupWindowStart}–${Math.max(...effectiveWeeks.map(Number).filter((w) => Number.isFinite(w)))}`
+              : null
+          }
         />
       ) : null}
       {hasBuffer && bufferPlacement !== 'after' && (

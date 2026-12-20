@@ -52,6 +52,32 @@ export function regularSeasonBankedThrough({
   return completed;
 }
 
+/**
+ * Last playoff week whose actual score is locked into title odds.
+ * Returns 14 when no playoff week is final yet.
+ */
+export function playoffBankedThrough({
+  completedWeeks,
+  currentWeek,
+  scoreboardComplete,
+  playoffStartWeek = 15,
+  playoffEndWeek = 17,
+}) {
+  const floor = playoffStartWeek - 1;
+  const completed = Math.max(0, Number(completedWeeks) || 0);
+  let banked = Math.max(floor, Math.min(playoffEndWeek, completed));
+  const week = Number(currentWeek);
+  if (
+    scoreboardComplete
+    && Number.isFinite(week)
+    && week >= playoffStartWeek
+    && week <= playoffEndWeek
+  ) {
+    banked = Math.max(banked, week);
+  }
+  return banked;
+}
+
 /** True once the week-14 field is final: calendar, or that week's scoreboard. */
 export function isPlayoffFieldLocked({
   completedWeeks,

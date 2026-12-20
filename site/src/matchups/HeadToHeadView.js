@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import HeadToHeadSelectorWeb from './HeadToHeadSelectorWeb';
 import MatchupView from './MatchupView';
-import { computeWeeklyTotals, resolveMatchupWinProbWeek, sumRange } from './matchupWeekTotals';
+import { computeWeeklyTotals, matchupWinProbCompareWindow, sumRange } from './matchupWeekTotals';
 import { CURRENT_YEAR, getCurrentNFLWeek } from '../utils/DateHelper';
 import LoadingState from '../LoadingState';
 import { useMyRosterId } from '../hooks/useAuthUser';
@@ -105,12 +105,13 @@ function HeadToHeadView({
   );
 
   const nflWeek = isCurrentSeason ? getCurrentNFLWeek() : (defaultWeeks[defaultWeeks.length - 1] || 1);
-  const windowStart = defaultWeeks.length ? Number(defaultWeeks[0]) : 1;
-  const focusWeek = resolveMatchupWinProbWeek(defaultWeeks, nflWeek);
+  const compareWindow = matchupWinProbCompareWindow(defaultWeeks, nflWeek);
+  const windowStart = compareWindow.windowStart != null ? compareWindow.windowStart : 1;
+  const focusWeek = compareWindow.focusWeek;
   const priorEnd = focusWeek != null ? focusWeek - 1 : windowStart - 1;
   const priorLeft = priorEnd >= windowStart ? sumRange(weekTotals1, windowStart, priorEnd) : 0;
   const priorRight = priorEnd >= windowStart ? sumRange(weekTotals2, windowStart, priorEnd) : 0;
-  const showCompareToggle = Number.isFinite(windowStart) && priorEnd >= windowStart;
+  const showCompareToggle = compareWindow.showCompareToggle;
 
   const handleSelectionChange = (next) => {
     if (onSelectionChange) {

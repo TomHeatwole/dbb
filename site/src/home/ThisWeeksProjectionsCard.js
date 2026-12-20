@@ -23,6 +23,8 @@ import { HPROJ_ON_SCORES } from '../utils/featureToggles';
 import { useMyRosterId, isMyRoster } from '../hooks/useAuthUser';
 import { rosterWeekActivity } from '../scores/rosterWeekActivity';
 import { createLiveScoresPoller } from '../utils/livePolling';
+import { PLAYOFF_HOME_CARD_CLASS } from './homePlayoffCards';
+import { loadCumulativePlayoffHome } from './playoffHomeField';
 
 const SCOREBOARD_ICON = '/data/scoreboard.svg';
 
@@ -30,7 +32,7 @@ function fmt(n) {
   return Number(n || 0).toFixed(1);
 }
 
-function ThisWeeksProjectionsCard({ currentWeekOverride = null }) {
+function ThisWeeksProjectionsCard({ currentWeekOverride = null, playoffFieldOnly = false }) {
   const season = CURRENT_YEAR;
   const week = useMemo(() => {
     const raw = currentWeekOverride != null ? Number(currentWeekOverride) : getCurrentNFLWeek(season);
@@ -51,6 +53,7 @@ function ThisWeeksProjectionsCard({ currentWeekOverride = null }) {
   const [injuriesMap, setInjuriesMap] = useState({});
   const [isWeekCompleteByGames, setIsWeekCompleteByGames] = useState(false);
   const [rankMode, setRankMode] = useState('scores');
+  const [playoffFieldIds, setPlayoffFieldIds] = useState(playoffFieldOnly ? null : []);
   const overlayCtxRef = useRef({});
 
   const myRosterId = useMyRosterId(rosters, users);
@@ -93,6 +96,7 @@ function ThisWeeksProjectionsCard({ currentWeekOverride = null }) {
     injuriesMap,
     playerIdMap,
     enabled: HPROJ_ON_SCORES,
+    priorityRosterIds: playoffFieldOnly ? playoffFieldIds : null,
   });
   const firstNameCounts = useMemo(
     () => ownerFirstNameCounts(rosters, users),
@@ -104,6 +108,27 @@ function ThisWeeksProjectionsCard({ currentWeekOverride = null }) {
   );
 
   const liveMode = Boolean(gamesStarted && !isWeekCompleteByGames);
+
+  useEffect(() => {
+    if (!playoffFieldOnly) {
+      setPlayoffFieldIds([]);
+      return undefined;
+    }
+    let cancelled = false;
+    setPlayoffFieldIds(null);
+    loadCumulativePlayoffHome(season, week)
+      .then((data) => {
+        if (cancelled) return;
+        const ids = (data && Array.isArray(data.field) ? data.field : [])
+          .map((row) => Number(row && row.rosterId))
+          .filter((id) => Number.isFinite(id));
+        setPlayoffFieldIds(ids);
+      })
+      .catch(() => {
+        if (!cancelled) setPlayoffFieldIds([]);
+      });
+    return () => { cancelled = true; };
+  }, [playoffFieldOnly, season, week]);
 
   useEffect(() => {
     let cancelled = false;
@@ -304,11 +329,19 @@ function ThisWeeksProjectionsCard({ currentWeekOverride = null }) {
     return () => { cancelled = true; };
   }, [season, week, playersData, playerIdMap, weekEntries, rosters, weeksParsedData, playersTeamMap]);
 
+  const fieldIdSet = useMemo(() => {
+    if (!playoffFieldOnly) return null;
+    if (!Array.isArray(playoffFieldIds)) return null;
+    return new Set(playoffFieldIds.map((id) => Number(id)));
+  }, [playoffFieldOnly, playoffFieldIds]);
+
   const rows = useMemo(() => {
     if (!weekScoresByRoster || !weekEntries.length) return [];
+    if (playoffFieldOnly && !fieldIdSet) return [];
     const lineupMode = liveMode && rankMode === 'projections' ? 'projections' : 'scores';
     return weekEntries
       .filter((entry) => entry && entry.roster_id != null)
+      .filter((entry) => !fieldIdSet || fieldIdSet.has(Number(entry.roster_id)))
       .map((entry) => {
         const rid = entry.roster_id;
         const raw = weekScoresByRoster[rid] || weekScoresByRoster[String(rid)];
@@ -351,6 +384,8 @@ function ThisWeeksProjectionsCard({ currentWeekOverride = null }) {
   }, [
     weekEntries,
     weekScoresByRoster,
+    playoffFieldOnly,
+    fieldIdSet,
     season,
     week,
     liveMode,
@@ -380,6 +415,9 @@ function ThisWeeksProjectionsCard({ currentWeekOverride = null }) {
           av = a.actual;
           bv = b.actual;
         }
+      } else if (isWeekCompleteByGames) {
+        av = a.actual;
+        bv = b.actual;
       } else {
         av = Number.isFinite(a.hproj) ? a.hproj : a.sleeperProj;
         bv = Number.isFinite(b.hproj) ? b.hproj : b.sleeperProj;
@@ -387,17 +425,20 @@ function ThisWeeksProjectionsCard({ currentWeekOverride = null }) {
       if (bv !== av) return bv - av;
       return String(a.rosterId).localeCompare(String(b.rosterId));
     });
-    return copy.slice(0, 10);
-  }, [rows, liveMode, rankMode]);
+    return playoffFieldOnly ? copy : copy.slice(0, 10);
+  }, [rows, liveMode, rankMode, isWeekCompleteByGames, playoffFieldOnly]);
 
   const scoresMode = liveMode || isWeekCompleteByGames;
-  const title = scoresMode
+  const title = (playoffFieldOnly || scoresMode)
     ? `Week ${week} Scores`
     : `Week ${week} Projections`;
   const scoresHref = `/Scores/Week?week=${week}`;
 
+  const boardLoading = loading || (playoffFieldOnly && playoffFieldIds == null);
+  const minRows = playoffFieldOnly ? 4 : 1;
+
   let body = null;
-  if (loading) {
+  if (boardLoading) {
     body = (
       <LoadingState
         className="this-week-proj-loading"
@@ -407,7 +448,7 @@ function ThisWeeksProjectionsCard({ currentWeekOverride = null }) {
     );
   } else if (error) {
     body = <div className="week-stars-status week-stars-status--error">{error}</div>;
-  } else if (!ranked.length) {
+  } else if (ranked.length < minRows) {
     body = (
       <div className="week-stars-status">
         Not enough data yet for Week {week}.
@@ -514,12 +555,16 @@ function ThisWeeksProjectionsCard({ currentWeekOverride = null }) {
     );
   }
 
+  const cardClass = playoffFieldOnly
+    ? `playoff-week-scores-card this-week-proj-card ${PLAYOFF_HOME_CARD_CLASS}`
+    : 'this-week-proj-card';
+
   return (
-    <HomeCard className="this-week-proj-card">
+    <HomeCard className={cardClass}>
       <div className="home-card-inner">
         <div className="home-card-title-row">
           <h2 className="home-card-title login-home-card-title">
-            {scoresMode ? (
+            {playoffFieldOnly || scoresMode ? (
               <img
                 src={SCOREBOARD_ICON}
                 alt=""

@@ -419,9 +419,10 @@ function Yoffs2024Format({
   }, [season, isCurrentWeekDone, playoffStartWeek, playoffEndWeek]);
 
   const beforePlayoffs = String(season) === String(CURRENT_YEAR) && !playoffFieldLocked;
+  const showWinForecast = String(season) === String(CURRENT_YEAR);
 
   useEffect(() => {
-    if (!beforePlayoffs) {
+    if (!showWinForecast) {
       setHprojOddsByRoster(null);
       setHprojOddsState('idle');
       return undefined;
@@ -446,7 +447,7 @@ function Yoffs2024Format({
     return () => {
       cancelled = true;
     };
-  }, [beforePlayoffs, season]);
+  }, [showWinForecast, season]);
 
   useEffect(() => {
     let cancelled = false;
@@ -611,6 +612,7 @@ function Yoffs2024Format({
 
   const hasAnyExpanded = Object.values(expanded || {}).some(Boolean);
   const isCurrentSeason = season === CURRENT_YEAR;
+  const showOverviewPpg = !isMobile && rows.some((row) => row.ppg != null);
   const currentWeekNum = isCurrentSeason ? getCurrentNFLWeek() : getCurrentNFLWeek(season);
   const isPlayoffWeekInProgress = isCurrentSeason
     && currentWeekNum >= playoffStartWeek
@@ -665,7 +667,25 @@ function Yoffs2024Format({
       )}
 
       {selectedTab === 'Overview' && !beforePlayoffs && (
-        <div className={'standings-list' + (hasAnyExpanded ? ' standings-list--expanded' : '')}>
+        <div className={'standings-list standings-list--yoffs-overview' + (hasAnyExpanded ? ' standings-list--expanded' : '')}>
+          {showWinForecast ? (
+            <div className={
+              'yoffs-overview-head'
+              + (isMobile ? ' yoffs-overview-head--mobile' : '')
+              + (showOverviewPpg ? '' : ' yoffs-overview-head--no-ppg')
+            }>
+              <span className="yoffs-overview-head-team">Playoff field</span>
+              <Link
+                to={PLAYOFF_PREDICTIONS_PATH}
+                className="yoffs-overview-head-win"
+                title="Hwang Proj title odds"
+              >
+                Win %
+              </Link>
+              {showOverviewPpg ? <span className="yoffs-overview-head-ppg">PPG</span> : null}
+              <span className="yoffs-overview-head-pts">Pts</span>
+            </div>
+          ) : null}
           {rows.map((row) => {
         const rosterId = row.rosterId;
         const isExpanded = !!expanded[rosterId];
@@ -678,20 +698,33 @@ function Yoffs2024Format({
           playoffStartWeek + 1,
           playoffStartWeek + 2,
         ].filter((wk) => wk <= playoffEndWeek);
+        const odds = hprojOddsByRoster ? hprojOddsByRoster[Number(rosterId)] : null;
 
-        const rightHeaderContent = isMobile ? (
-          <span className="standings-total">
-            {typeof row.pointsScored === 'number' ? `${Math.round(row.pointsScored)} pts` : ''}
-          </span>
-        ) : (
-          <>
-            <span className="standings-ppg">
-              {row.ppg != null ? `${row.ppg.toFixed(1)} ppg` : ''}
-            </span>
+        const rightHeaderContent = (
+          <span className={
+            'yoffs-overview-metrics'
+            + (isMobile ? ' yoffs-overview-metrics--mobile' : '')
+            + (showOverviewPpg ? '' : ' yoffs-overview-metrics--no-ppg')
+          }>
+            {showWinForecast ? (
+              <HprojOddsPctLink
+                loading={hprojOddsState === 'loading'}
+                pct={odds && odds.winPct}
+                count={odds && odds.winCount}
+                total={odds && odds.iterations}
+                title={`${teamName} chance to win the playoffs`}
+                className="yoffs-overview-win"
+              />
+            ) : null}
+            {showOverviewPpg ? (
+              <span className="standings-ppg">
+                {row.ppg != null ? `${row.ppg.toFixed(1)} ppg` : '—'}
+              </span>
+            ) : null}
             <span className="standings-total">
               {typeof row.pointsScored === 'number' ? `${Math.round(row.pointsScored)} pts` : ''}
             </span>
-          </>
+          </span>
         );
 
         return (

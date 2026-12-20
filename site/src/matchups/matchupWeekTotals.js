@@ -1,7 +1,7 @@
 import { getWeekScoreBreakdown } from '../scores/ScoresParser';
 import { StartSitSort } from '../players/StartSitDecider';
 
-export { resolveMatchupWinProbWeek, sumRange } from './matchupWinProbWeek';
+export { resolveMatchupWinProbWeek, sumRange, matchupWinProbCompareWindow } from './matchupWinProbWeek';
 
 export function computeWeeklyTotals(weeksParsedData, playersData, playerIdMap, teamId, weeksRange) {
   if (!Array.isArray(weeksParsedData) || !playersData || !playerIdMap || teamId == null) {

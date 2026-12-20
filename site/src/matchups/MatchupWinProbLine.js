@@ -12,6 +12,7 @@ export default function MatchupWinProbLine({
   onScopeChange = null,
   weekPhrase = 'this week',
   weekToggleLabel = 'This week',
+  seasonPhrase = null,
   loading = false,
 }) {
   const left = Number(leftPct);
@@ -25,7 +26,7 @@ export default function MatchupWinProbLine({
   const phrase = weekPhrase || 'this week';
   const label = ready
     ? (seasonScope
-      ? `${left}% vs ${right}% chance to lead through ${phrase}`
+      ? `${left}% vs ${right}% chance to lead ${seasonPhrase || `through ${phrase}`}`
       : `${left}% vs ${right}% chance to outscore ${phrase}`)
     : 'Loading win probability';
 

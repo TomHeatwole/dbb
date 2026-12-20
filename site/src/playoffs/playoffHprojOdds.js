@@ -7,7 +7,8 @@
  * Exact ties at the cut are broken at random.
  *
  * When playoff-week draws are provided, each replay also rolls weeks 15–17
- * and resolves a champion with the league's /yoffs rules.
+ * and resolves a champion with the league's /yoffs rules. Finished playoff
+ * weeks can be passed as a one-value sample so those points stay locked.
  */
 
 import { buildFinalStandings, normalizePlayoffFormat } from '../scenarios/playoffStandings';

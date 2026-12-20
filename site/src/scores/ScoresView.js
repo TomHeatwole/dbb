@@ -582,7 +582,7 @@ function ScoresView({
       <MidweekSimBanner season={season} />
       <div
         className={
-          'standings-list' + (hasAnyExpanded ? ' standings-list--expanded' : '')
+          'standings-list standings-list--scores' + (hasAnyExpanded ? ' standings-list--expanded' : '')
         }
       >
         {computedEntries.map(({ rosterId, points, place, pfTotal, breakdown }) => {

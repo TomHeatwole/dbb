@@ -5,7 +5,9 @@ import {
   hprojPlayerPositions,
   liveScaleFromInProgressGames,
   lockedPtsFromCompletedGames,
+  addHprojDraws,
   simulateTeamHproj,
+  simulateTeamHprojDraws,
   weekHasStartedGames,
 } from './hprojTeamSim';
 import { collectOutPlayerIds } from './liveOutlook';
@@ -41,7 +43,7 @@ function liveMapsForRoster({
   return { locked, liveScale };
 }
 
-function simTotals(roster, {
+function simOpts(roster, {
   season,
   week,
   playersData,
@@ -49,9 +51,8 @@ function simTotals(roster, {
   liveMaps,
   live,
 }) {
-  if (!roster) return null;
   const playerIds = roster.players || [];
-  const result = simulateTeamHproj({
+  return {
     playerIds,
     projectedPtsById,
     playerPositions: hprojPlayerPositions(playerIds, playersData),
@@ -59,8 +60,30 @@ function simTotals(roster, {
     lockedPtsById: live ? liveMaps?.locked : null,
     liveScaleById: live ? liveMaps?.liveScale : null,
     seed: `${roster.roster_id}-${season}-${week}${live ? '-live' : ''}`,
-  });
+  };
+}
+
+function simTotals(roster, args) {
+  if (!roster) return null;
+  const result = simulateTeamHproj(simOpts(roster, args));
   return result.players > 0 ? result.totals : null;
+}
+
+function simDraws(roster, args) {
+  if (!roster) return null;
+  const result = simulateTeamHprojDraws(simOpts(roster, args));
+  return result.players > 0 ? result.totals : null;
+}
+
+function extraWeeksSignature(extraWeeks) {
+  if (!Array.isArray(extraWeeks) || extraWeeks.length === 0) return '';
+  return extraWeeks.map((entry) => {
+    const week = entry && entry.week;
+    const count = entry && entry.projectedPtsById
+      ? Object.keys(entry.projectedPtsById).length
+      : 0;
+    return `${week}:${count}`;
+  }).join('|');
 }
 
 /**
@@ -82,12 +105,14 @@ export default function useHprojMatchupWinProb({
   enabled = true,
   leftOffset = 0,
   rightOffset = 0,
+  extraWeeks = null,
 }) {
   const [winProb, setWinProb] = useState(null);
   const [settled, setSettled] = useState(false);
   const gamesStarted = weekHasStartedGames(playerGameLabels);
   const ident = `${season}|${week}|${team1Id}|${team2Id}`;
   const futureWeek = isFutureSeasonWeek(season, week);
+  const extraSig = extraWeeksSignature(extraWeeks);
 
   const leftRoster = useMemo(() => rosterById(rosters, team1Id), [rosters, team1Id]);
   const rightRoster = useMemo(() => rosterById(rosters, team2Id), [rosters, team2Id]);
@@ -142,22 +167,40 @@ export default function useHprojMatchupWinProb({
 
     timeoutId = setTimeout(() => {
       if (cancelled) return;
-      const leftPregame = simTotals(leftRoster, {
+      const extras = Array.isArray(extraWeeks) ? extraWeeks : [];
+      const useDraws = extras.length > 0;
+      const run = useDraws ? simDraws : simTotals;
+      const leftPregame = run(leftRoster, {
         season, week, playersData, projectedPtsById, liveMaps: maps.left, live: false,
       });
-      const rightPregame = simTotals(rightRoster, {
+      const rightPregame = run(rightRoster, {
         season, week, playersData, projectedPtsById, liveMaps: maps.right, live: false,
       });
-      const left = gamesStarted && maps.left
-        ? simTotals(leftRoster, {
+      let left = gamesStarted && maps.left
+        ? run(leftRoster, {
           season, week, playersData, projectedPtsById, liveMaps: maps.left, live: true,
         })
         : leftPregame;
-      const right = gamesStarted && maps.right
-        ? simTotals(rightRoster, {
+      let right = gamesStarted && maps.right
+        ? run(rightRoster, {
           season, week, playersData, projectedPtsById, liveMaps: maps.right, live: true,
         })
         : rightPregame;
+      if (useDraws) {
+        for (const extra of extras) {
+          if (!extra || extra.week == null) continue;
+          const extraArgs = {
+            season,
+            week: extra.week,
+            playersData,
+            projectedPtsById: extra.projectedPtsById,
+            liveMaps: null,
+            live: false,
+          };
+          left = addHprojDraws(left, simDraws(leftRoster, extraArgs));
+          right = addHprojDraws(right, simDraws(rightRoster, extraArgs));
+        }
+      }
       if (!cancelled) {
         const add = (totals, offset) => {
           const n = Number(offset) || 0;
@@ -185,6 +228,8 @@ export default function useHprojMatchupWinProb({
     liveMapsSig,
     leftOffset,
     rightOffset,
+    extraSig,
+    extraWeeks,
   ]);
 
   return { winProb, gamesStarted, settled };

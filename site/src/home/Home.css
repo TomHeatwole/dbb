@@ -962,6 +962,14 @@
   font-size: 0.92rem;
 }
 
+.home-dashboard .playoff-week-scores-card .this-week-proj-sort {
+  margin: 0.05rem 0 0.4rem;
+}
+
+.home-dashboard .playoff-week-scores-card .this-week-proj-rows {
+  row-gap: 0.28rem;
+}
+
 .home-dashboard .active-playoffs-row,
 .home-dashboard .tank-race-team-row--clickable,
 .home-dashboard .top-pf-team-row--clickable,

@@ -6,12 +6,14 @@ jest.mock('../utils/database', () => ({
 
 import { hprojPercentile, hprojQuantile } from './hprojVarianceBuckets';
 import {
+  addHprojDraws,
   formatMatchupWinPcts,
   hprojMatchupWinProb,
   liveScaleFromInProgressGames,
   lockedPtsFromCompletedGames,
   simulateTeamHproj,
   simulateTeamHprojAsync,
+  simulateTeamHprojDraws,
   weekHasCompletedGames,
   weekHasStartedGames,
 } from './hprojTeamSim';
@@ -212,5 +214,23 @@ describe('hprojMatchupWinProb', () => {
     for (let i = 1; i < result.totals.length; i += 1) {
       expect(result.totals[i]).toBeGreaterThanOrEqual(result.totals[i - 1]);
     }
+  });
+
+  it('returns unsorted draws that match the sorted totals', () => {
+    const opts = {
+      playerIds: ['star', 'backup'],
+      projectedPtsById: { star: 22, backup: 14 },
+      playerPositions: { star: 'QB', backup: 'QB' },
+      iterations: 40,
+      seed: 'totals',
+    };
+    const draws = simulateTeamHprojDraws(opts);
+    const sorted = simulateTeamHproj(opts);
+    expect(draws.totals).toHaveLength(40);
+    expect(draws.totals.slice().sort((a, b) => a - b)).toEqual(sorted.totals);
+  });
+
+  it('adds independent week draws by iteration', () => {
+    expect(addHprojDraws([10, 20, 30], [1, 2, 3])).toEqual([11, 22, 33]);
   });
 });

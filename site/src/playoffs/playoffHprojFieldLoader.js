@@ -1,10 +1,11 @@
 /**
  * Shared cache + loader for HProj playoff field (playoff predictions page + standings).
- * During a live NFL game: always recompute; never read Neon or memory cache.
+ * Once any game this week has started: always recompute; never read Neon or memory cache.
  * Otherwise: saved field first, then sim once and bank.
  * A miss runs the sim once and banks it, including when a caller unmounts.
  */
 
+import { applyLiveEspnOverlay } from '../lookups/EspnBoxScoreLookup';
 import { fetchNflScoreboard } from '../lookups/GamesLookup';
 import { fetchInjuriesForWeek } from '../lookups/InjuryLookup';
 import { fetchPlayerIdMap, fetchPlayersData } from '../lookups/PlayerLookup';
@@ -12,22 +13,24 @@ import { getSleeperWeeklyProjections } from '../lookups/ProjectionsLookup';
 import { fetchScoresData } from '../lookups/ScoresLookup';
 import { fetchLeagueScoringSettings } from '../lookups/ScoringSettingsLookup';
 import { buildRosterIdToTeamInfoMap, fetchTeamData } from '../lookups/TeamLookup';
-import { isScoreboardWeekComplete, isScoreboardWeekHasLiveGame } from '../scores/GamesParser';
-import { regularSeasonBankedThrough } from '../home/playoffFieldRank';
+import { isScoreboardWeekComplete, isScoreboardWeekHasStartedGame } from '../scores/GamesParser';
+import { playoffBankedThrough, regularSeasonBankedThrough } from '../home/playoffFieldRank';
 import { REG_SEASON_WEEKS } from '../scenarios/simulatorLineup';
 import { CURRENT_YEAR, getCompletedWeeksCount, getCurrentNFLWeek } from '../utils/DateHelper';
+import { readPlayersSnapshot } from '../utils/database';
 import { PLAYOFF_LAST_WEEK } from './playoffHprojOdds';
 import { runPlayoffHproj } from './runPlayoffHproj';
 
 export const FIELD_CACHE_MS = 10 * 60 * 1000;
-export const FIELD_CACHE_VERSION = 10;
+export const FIELD_CACHE_VERSION = 12;
 
 let fieldCache = null;
 let loadPromise = null;
 /** Set once the current week's scoreboard is known, so the cache key matches the banked field. */
 let bankedThroughOverride = null;
-/** Set during load; peek skips memory cache while a game is live. */
-let nflWeekHasLiveGame = false;
+let playoffBankedOverride = null;
+/** Set during load; peek skips memory cache once this week's games have started. */
+let nflWeekHasStartedGame = false;
 const progressListeners = new Set();
 
 function reportProgress(label) {
@@ -51,10 +54,14 @@ function usableCachedView(raw, seasonNum) {
 
 function cacheKeyForSeason(season) {
   const currentWeek = getCurrentNFLWeek(season);
+  const completedWeeks = getCompletedWeeksCount(season);
   const bankedThrough = bankedThroughOverride == null
-    ? Math.min(REG_SEASON_WEEKS, getCompletedWeeksCount(season))
+    ? Math.min(REG_SEASON_WEEKS, completedWeeks)
     : bankedThroughOverride;
-  return `${FIELD_CACHE_VERSION}:${season}:${bankedThrough}:${currentWeek}`;
+  const playoffBanked = playoffBankedOverride == null
+    ? playoffBankedThrough({ completedWeeks, currentWeek, scoreboardComplete: false })
+    : playoffBankedOverride;
+  return `${FIELD_CACHE_VERSION}:${season}:${bankedThrough}:${playoffBanked}:${currentWeek}`;
 }
 
 async function fetchNeonPlayoffHprojCache(season, cacheKey) {
@@ -121,7 +128,7 @@ async function saveNeonPlayoffHprojCache(season, cacheKey, bankedThrough, curren
 
 export function peekPlayoffHprojField(season) {
   if (Number(season) !== Number(CURRENT_YEAR)) return null;
-  if (nflWeekHasLiveGame) return null;
+  if (nflWeekHasStartedGame) return null;
   const key = cacheKeyForSeason(season);
   if (fieldCache && fieldCache.key === key && Date.now() - fieldCache.at < FIELD_CACHE_MS) {
     return fieldCache.view;
@@ -169,22 +176,30 @@ async function computePlayoffField(seasonNum, opts = {}) {
     forceUpdate: true,
     maxAgeMs: 15_000,
   }).catch(() => null);
+  const completedWeeks = getCompletedWeeksCount(seasonNum);
+  const scoreboardComplete = isScoreboardWeekComplete(currentScoreboard);
   const bankedThrough = regularSeasonBankedThrough({
-    completedWeeks: getCompletedWeeksCount(seasonNum),
+    completedWeeks,
     currentWeek,
-    scoreboardComplete: isScoreboardWeekComplete(currentScoreboard),
+    scoreboardComplete,
     regSeasonWeeks: REG_SEASON_WEEKS,
   });
+  const playoffBanked = playoffBankedThrough({
+    completedWeeks,
+    currentWeek,
+    scoreboardComplete,
+  });
   bankedThroughOverride = bankedThrough;
+  playoffBankedOverride = playoffBanked;
   const cacheKey = cacheKeyForSeason(seasonNum);
-  const hasLiveGame = isScoreboardWeekHasLiveGame(currentScoreboard);
-  nflWeekHasLiveGame = hasLiveGame;
-  if (hasLiveGame) {
+  const weekStarted = isScoreboardWeekHasStartedGame(currentScoreboard);
+  nflWeekHasStartedGame = weekStarted;
+  if (weekStarted) {
     fieldCache = null;
     invalidateNeonPlayoffHprojCache(seasonNum);
   }
 
-  if (!hasLiveGame) {
+  if (!weekStarted) {
     reportProgress('Loading saved odds…');
     const cachedNow = peekPlayoffHprojField(seasonNum);
     if (cachedNow && (!opts.requireSimTeams || fieldReadyForPlayoffPage(cachedNow.field))) {
@@ -210,14 +225,34 @@ async function computePlayoffField(seasonNum, opts = {}) {
 
   const [teamData, weeksData, scoring, playerIdMap] = await Promise.all([
     fetchTeamData(seasonNum),
-    fetchScoresData(seasonNum),
+    fetchScoresData(seasonNum, weekStarted
+      ? { forceUpdate: true, staleWhileRevalidate: false, forceWeeks: [currentWeek] }
+      : {}),
     fetchLeagueScoringSettings(seasonNum),
     fetchPlayerIdMap(),
   ]);
   const playersData = await fetchPlayersData(teamData.rosters, { week: currentWeek });
 
-  const regRemaining = weekNums.filter((week) => week <= REG_SEASON_WEEKS);
-  const injuriesMap = regRemaining.includes(currentWeek)
+  let liveWeeksData = weeksData;
+  let espnStatLines = {};
+  if (weekStarted) {
+    try {
+      const overlaid = await applyLiveEspnOverlay({
+        weeks: weeksData,
+        week: currentWeek,
+        season: seasonNum,
+        scoreboard: currentScoreboard,
+        playerIdMap,
+        playersData,
+      });
+      liveWeeksData = overlaid.weeks || weeksData;
+      espnStatLines = overlaid.statLines || {};
+    } catch (_) {
+      liveWeeksData = weeksData;
+    }
+  }
+
+  const injuriesMap = currentWeek >= 1
     ? await fetchInjuriesForWeek(seasonNum, currentWeek).catch(() => ({}))
     : {};
 
@@ -234,18 +269,37 @@ async function computePlayoffField(seasonNum, opts = {}) {
       scoreboard,
     };
   }));
+  const playersTeamMapByWeek = {};
+  await Promise.all(weekNums.map(async (week) => {
+    try {
+      const snap = await readPlayersSnapshot(String(seasonNum), Number(week));
+      const data = snap && snap.snapshot && snap.snapshot.data ? snap.snapshot.data : null;
+      if (!data) return;
+      const mapForWeek = {};
+      for (const [pid, pinfo] of Object.entries(data)) {
+        const abbr = pinfo && (pinfo.team || pinfo.team_abbr || pinfo.team_abbreviation);
+        if (abbr) mapForWeek[String(pid)] = String(abbr);
+      }
+      playersTeamMapByWeek[week] = mapForWeek;
+    } catch (_) {
+      /* history fallback in mapPlayersToGames */
+    }
+  }));
   const teamMap = buildRosterIdToTeamInfoMap(teamData.rosters, teamData.users);
   reportProgress('Running the season…');
   const field = await runPlayoffHproj({
     season: seasonNum,
     rosters: teamData.rosters,
-    weeksData,
+    weeksData: liveWeeksData,
     playersData,
     playerIdMap,
     scoring,
     injuriesMap: injuriesMap || {},
+    espnStatLines,
+    playersTeamMapByWeek,
     weekBundles,
     bankedThrough,
+    playoffBankedThrough: playoffBanked,
     currentWeek,
     onProgress: reportProgress,
     labelForRoster: (roster) => {
@@ -257,7 +311,7 @@ async function computePlayoffField(seasonNum, opts = {}) {
 
   const view = { season: seasonNum, teamMap, field };
 
-  if (!hasLiveGame) {
+  if (!weekStarted) {
     const banked = await saveNeonPlayoffHprojCache(
       seasonNum,
       cacheKey,
