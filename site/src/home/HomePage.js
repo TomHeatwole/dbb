@@ -207,8 +207,8 @@ function HomePage() {
     // 4) Race for the PF
     // 5) Week 14 Top Scores
     // 6) Race for the 1.01 / 1.02 until week 14 is complete
-    // During playoffs, Draft Preview is the 4th card: after playoffs,
-    // this week's scores, and the account card.
+    // During playoffs: playoffs, this week's scores, Your Team, Draft Preview,
+    // Hot Team, then Top PF, before the permanent cards.
     // 7) Commissioner Note
     // 8) Podcast
     return (
@@ -252,7 +252,14 @@ function HomePage() {
           pinnedTopLeft={showPlayoffWeekScoresCard ? null : cards.auth}
           stickyIds={
             showPlayoffWeekScoresCard
-              ? ['playoffs', 'playoff-week-scores', ...(showDraftPreviewCard ? ['draft-preview'] : [])]
+              ? [
+                  'playoffs',
+                  'playoff-week-scores',
+                  'auth',
+                  ...(showDraftPreviewCard ? ['draft-preview'] : []),
+                  'hot-team',
+                  ...(showTrendCards ? ['top-pf'] : []),
+                ]
               : (showDraftPreviewCard ? ['playoffs', 'draft-preview'] : [])
           }
           onLayoutReady={onSplitLayoutReady}

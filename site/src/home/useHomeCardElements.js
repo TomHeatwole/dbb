@@ -125,26 +125,44 @@ export function useHomeCardElements({
     showFullThisWeekCard,
   ]);
 
-  const inSeasonDesktopSplit = useMemo(() => ({
-    left: [
-      { id: 'playoffs', node: playoff },
-      ...(showDraftPreviewCard ? [{ id: 'draft-preview', node: draftPreview }] : []),
-      ...(showPlayoffWeekScoresCard ? [{ id: 'auth', node: auth }] : []),
-      ...(showTrendCards ? [{ id: 'top-pf', node: topPf }] : []),
-      ...(showTrendCards && showTankRaceCard ? [{ id: 'tank', node: tankRace }] : []),
-    ],
-    right: [
-      ...(showPlayoffWeekScoresCard
-        ? [{ id: 'playoff-week-scores', node: playoffWeekScores }]
-        : []),
-      { id: 'hot-team', node: hotTeam },
-      ...(showFullThisWeekCard ? [{ id: 'this-week', node: thisWeek }] : []),
-      ...(showBubbleCard ? [{ id: 'bubble', node: bubble }] : []),
-      { id: 'last-week', node: lastWeek },
-      { id: 'league-history', node: leagueHistory },
-      { id: 'hwang-ai', node: hwangAi },
-    ],
-  }), [
+  const inSeasonDesktopSplit = useMemo(() => {
+    // Cumulative playoffs: two gold cards on top, then Your Team / Draft /
+    // Hot Team / Top PF in reading order before the permanent cards.
+    if (showPlayoffWeekScoresCard) {
+      return {
+        left: [
+          { id: 'playoffs', node: playoff },
+          { id: 'auth', node: auth },
+          { id: 'hot-team', node: hotTeam },
+          { id: 'last-week', node: lastWeek },
+          { id: 'league-history', node: leagueHistory },
+        ],
+        right: [
+          { id: 'playoff-week-scores', node: playoffWeekScores },
+          ...(showDraftPreviewCard ? [{ id: 'draft-preview', node: draftPreview }] : []),
+          ...(showTrendCards ? [{ id: 'top-pf', node: topPf }] : []),
+          { id: 'hwang-ai', node: hwangAi },
+        ],
+      };
+    }
+
+    return {
+      left: [
+        { id: 'playoffs', node: playoff },
+        ...(showDraftPreviewCard ? [{ id: 'draft-preview', node: draftPreview }] : []),
+        ...(showTrendCards ? [{ id: 'top-pf', node: topPf }] : []),
+        ...(showTrendCards && showTankRaceCard ? [{ id: 'tank', node: tankRace }] : []),
+      ],
+      right: [
+        { id: 'hot-team', node: hotTeam },
+        ...(showFullThisWeekCard ? [{ id: 'this-week', node: thisWeek }] : []),
+        ...(showBubbleCard ? [{ id: 'bubble', node: bubble }] : []),
+        { id: 'last-week', node: lastWeek },
+        { id: 'league-history', node: leagueHistory },
+        { id: 'hwang-ai', node: hwangAi },
+      ],
+    };
+  }, [
     playoff, playoffWeekScores, auth, topPf, tankRace, draftPreview, hotTeam, thisWeek, bubble, lastWeek,
     leagueHistory, hwangAi,
     showFullThisWeekCard, showPlayoffWeekScoresCard, showTrendCards, showBubbleCard,

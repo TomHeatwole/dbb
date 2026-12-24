@@ -16,7 +16,8 @@ export const PLAYOFF_HOME_CARD_CLASS = 'home-card--playoffs';
  * with title odds, and a short card for that week's scores. Bracket seasons
  * (2025) get matchups, then the championship card in week 17.
  * The bubble and Race for the 1.01/1.02 stay until week 14 is complete.
- * After that the next-year draft preview is the fourth playoff home card.
+ * After that the next cards are Your Team, the next-year draft preview,
+ * Hot Team, and Top PF.
  */
 export function homePlayoffCards({ week, season }) {
   const parsed = Number(week);

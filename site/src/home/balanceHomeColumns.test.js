@@ -100,25 +100,32 @@ describe('balanceHomeColumns', () => {
     expect(next.rightIds).toContain('tank');
   });
 
-  it('keeps the playoff draft preview under the playoff standings', () => {
+  it('keeps playoff priority cards in place after the two pinned playoff cards', () => {
     const next = balanceHomeColumns(
       [
         { id: 'playoffs', height: 260 },
-        { id: 'draft-preview', height: 420 },
-        { id: 'top-pf', height: 180 },
+        { id: 'auth', height: 180 },
+        { id: 'hot-team', height: 160 },
+        { id: 'last-week', height: 220 },
+        { id: 'league-history', height: 300 },
         podcast,
       ],
       [
         { id: 'playoff-week-scores', height: 140 },
-        { id: 'hot-team', height: 160 },
+        { id: 'draft-preview', height: 420 },
+        { id: 'top-pf', height: 180 },
+        { id: 'hwang-ai', height: 160 },
         note,
       ],
-      { stickyIds: ['playoffs', 'playoff-week-scores', 'draft-preview'] }
+      { stickyIds: ['playoffs', 'playoff-week-scores', 'auth', 'draft-preview', 'hot-team', 'top-pf'] }
     );
 
     expect(next.leftIds[0]).toBe('playoffs');
-    expect(next.leftIds[1]).toBe('draft-preview');
+    expect(next.leftIds[1]).toBe('auth');
+    expect(next.leftIds[2]).toBe('hot-team');
     expect(next.rightIds[0]).toBe('playoff-week-scores');
+    expect(next.rightIds[1]).toBe('draft-preview');
+    expect(next.rightIds[2]).toBe('top-pf');
   });
 
   it('moves the best-fitting card from the left onto the right, above the commissioner note', () => {
