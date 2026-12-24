@@ -100,6 +100,27 @@ describe('balanceHomeColumns', () => {
     expect(next.rightIds).toContain('tank');
   });
 
+  it('keeps the playoff draft preview under the playoff standings', () => {
+    const next = balanceHomeColumns(
+      [
+        { id: 'playoffs', height: 260 },
+        { id: 'draft-preview', height: 420 },
+        { id: 'top-pf', height: 180 },
+        podcast,
+      ],
+      [
+        { id: 'playoff-week-scores', height: 140 },
+        { id: 'hot-team', height: 160 },
+        note,
+      ],
+      { stickyIds: ['playoffs', 'playoff-week-scores', 'draft-preview'] }
+    );
+
+    expect(next.leftIds[0]).toBe('playoffs');
+    expect(next.leftIds[1]).toBe('draft-preview');
+    expect(next.rightIds[0]).toBe('playoff-week-scores');
+  });
+
   it('moves the best-fitting card from the left onto the right, above the commissioner note', () => {
     const next = balanceHomeColumns(
       [

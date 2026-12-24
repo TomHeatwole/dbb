@@ -338,6 +338,11 @@
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 
+.home-dashboard .your-team-home-hero .your-team-home-avatar,
+.home-dashboard .your-team-home-owner-avatar {
+  margin: 3px;
+}
+
 .home-dashboard .your-team-home-hero:hover {
   border-color: rgba(74, 222, 128, 0.55);
   text-decoration: none;
@@ -398,10 +403,16 @@
   display: inline-flex;
   align-items: center;
   gap: 0.38rem;
+  min-width: 0;
   color: rgba(226, 232, 240, 0.72);
   font-weight: 600;
   font-size: 0.82rem;
   white-space: nowrap;
+  overflow: visible;
+}
+
+.home-dashboard .your-team-home-owner-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1023,6 +1034,169 @@
 .home-dashboard .draft-recap-pick-num {
   color: rgba(226, 232, 240, 0.65);
   font-weight: 700;
+}
+
+.home-dashboard .draft-preview-caption {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.68);
+}
+
+.home-dashboard .draft-preview-split {
+  margin: 0.35rem 0 0.1rem;
+  padding: 0.22rem 0.15rem 0.12rem;
+  border-top: 1px solid rgba(236, 201, 75, 0.28);
+  color: rgba(236, 201, 75, 0.78);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.home-dashboard .draft-preview-cols {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr) 1rem minmax(0, 1fr);
+  gap: 0.45rem;
+  padding: 0.1rem 0.35rem 0;
+  color: rgba(226, 232, 240, 0.48);
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.home-dashboard .draft-preview-cols span:last-child {
+  text-align: right;
+}
+
+.home-dashboard .draft-preview-pick {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr) 1rem minmax(0, 1fr);
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.home-dashboard .draft-preview-pick--projected {
+  background: rgba(236, 201, 75, 0.05);
+}
+
+.home-dashboard .draft-preview-team,
+.home-dashboard .draft-preview-origin {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  overflow: visible;
+  text-decoration: none;
+  color: inherit;
+}
+
+.home-dashboard .draft-preview-pick .draft-recap-team-avatar-wrap {
+  flex: 0 0 auto;
+  padding: 3px;
+  margin: -3px;
+}
+
+.home-dashboard .draft-preview-origin {
+  justify-content: flex-end;
+}
+
+.home-dashboard .draft-preview-team-text,
+.home-dashboard .draft-preview-origin-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0.04rem;
+}
+
+.home-dashboard .draft-preview-origin-text {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.home-dashboard .draft-preview-team-name,
+.home-dashboard .draft-preview-origin-name {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 100%;
+  min-width: 0;
+  font-weight: 800;
+  font-size: 0.82rem;
+  color: rgba(226, 232, 240, 0.98);
+}
+
+.home-dashboard .draft-preview-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-dashboard .draft-preview-origin-name {
+  justify-content: flex-end;
+  font-weight: 700;
+  color: rgba(226, 232, 240, 0.82);
+}
+
+.home-dashboard .draft-preview-traded-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1rem;
+}
+
+.home-dashboard .draft-preview-traded-icon {
+  color: rgba(236, 201, 75, 0.95);
+  font-size: 0.82rem;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.home-dashboard .draft-preview-pick--traded .draft-preview-origin .draft-recap-team-avatar {
+  border-color: rgba(236, 201, 75, 0.55);
+}
+
+.home-dashboard .draft-preview-place {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: rgba(226, 232, 240, 0.48);
+}
+
+.home-dashboard .draft-preview-win-pct {
+  color: rgba(246, 224, 94, 0.88);
+  font-variant-numeric: tabular-nums;
+}
+
+.home-dashboard .draft-preview-projected-chip {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: rgba(236, 201, 75, 0.82);
+}
+
+.home-dashboard .draft-preview-team.rookie-draft-row--me .draft-preview-team-name,
+.home-dashboard .draft-preview-origin.rookie-draft-row--me .draft-preview-origin-name {
+  color: #4ade80;
+}
+
+@media (max-width: 50em) {
+  .home-dashboard .draft-preview-cols,
+  .home-dashboard .draft-preview-pick {
+    grid-template-columns: 2.2rem minmax(0, 1fr) 0.9rem minmax(0, 1fr);
+    gap: 0.3rem;
+  }
+
+  .home-dashboard .draft-preview-team-name,
+  .home-dashboard .draft-preview-origin-name {
+    font-size: 0.74rem;
+  }
+
+  .home-dashboard .draft-preview-pick .draft-recap-team-avatar {
+    width: 1.35rem;
+    height: 1.35rem;
+  }
 }
 
 .home-dashboard .trending-fa-list,

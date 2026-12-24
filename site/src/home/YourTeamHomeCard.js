@@ -273,7 +273,7 @@ function YourTeamHomeCard() {
                     alt=""
                   />
                 ) : null}
-                {team.ownerName}
+                <span className="your-team-home-owner-name">{team.ownerName}</span>
               </span>
             ) : null}
           </div>

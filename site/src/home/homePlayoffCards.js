@@ -15,7 +15,8 @@ export const PLAYOFF_HOME_CARD_CLASS = 'home-card--playoffs';
  * Cumulative seasons (2024, 2026+) then show two gold cards: the locked top 4
  * with title odds, and a short card for that week's scores. Bracket seasons
  * (2025) get matchups, then the championship card in week 17.
- * The bubble stays until week 14 is complete.
+ * The bubble and Race for the 1.01/1.02 stay until week 14 is complete.
+ * After that the next-year draft preview is the fourth playoff home card.
  */
 export function homePlayoffCards({ week, season }) {
   const parsed = Number(week);
@@ -42,5 +43,7 @@ export function homePlayoffCards({ week, season }) {
     playoffChrome: cumulativePlayoffs,
     playoffCardClass: cumulativePlayoffs ? PLAYOFF_HOME_CARD_CLASS : '',
     showBubbleCard: weekNum == null || !week14Complete,
+    showTankRaceCard: weekNum == null || !week14Complete,
+    showDraftPreviewCard: week14Complete,
   };
 }

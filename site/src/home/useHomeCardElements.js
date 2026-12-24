@@ -16,6 +16,7 @@ import RecentTradesCard from './RecentTradesCard';
 import RecentWaiversCard from './RecentWaiversCard';
 import RookieDraftCard from './RookieDraftCard';
 import RookieDraftRecapCard from './RookieDraftRecapCard';
+import DraftPreviewCard from './DraftPreviewCard';
 import TrendingFreeAgentsCard from './TrendingFreeAgentsCard';
 import HwangAICard from './HwangAICard';
 import LeagueHistoryCard from './LeagueHistoryCard';
@@ -35,6 +36,8 @@ export function useHomeCardElements({
   showChampionshipCard,
   showCumulativeStandingsCard,
   showPlayoffWeekScoresCard,
+  showTankRaceCard,
+  showDraftPreviewCard,
 }) {
   const auth = useMemo(() => <AuthHomeCard />, []);
   const showFullThisWeekCard = showThisWeekCard && !showPlayoffWeekScoresCard;
@@ -68,6 +71,10 @@ export function useHomeCardElements({
   );
   const tankRace = useMemo(
     () => <TankRaceCard currentWeekOverride={safeWeekForCards} />,
+    [safeWeekForCards]
+  );
+  const draftPreview = useMemo(
+    () => <DraftPreviewCard currentWeekOverride={safeWeekForCards} />,
     [safeWeekForCards]
   );
   const bubble = useMemo(
@@ -121,9 +128,10 @@ export function useHomeCardElements({
   const inSeasonDesktopSplit = useMemo(() => ({
     left: [
       { id: 'playoffs', node: playoff },
+      ...(showDraftPreviewCard ? [{ id: 'draft-preview', node: draftPreview }] : []),
       ...(showPlayoffWeekScoresCard ? [{ id: 'auth', node: auth }] : []),
       ...(showTrendCards ? [{ id: 'top-pf', node: topPf }] : []),
-      ...(showTrendCards ? [{ id: 'tank', node: tankRace }] : []),
+      ...(showTrendCards && showTankRaceCard ? [{ id: 'tank', node: tankRace }] : []),
     ],
     right: [
       ...(showPlayoffWeekScoresCard
@@ -137,9 +145,10 @@ export function useHomeCardElements({
       { id: 'hwang-ai', node: hwangAi },
     ],
   }), [
-    playoff, playoffWeekScores, auth, topPf, tankRace, hotTeam, thisWeek, bubble, lastWeek,
+    playoff, playoffWeekScores, auth, topPf, tankRace, draftPreview, hotTeam, thisWeek, bubble, lastWeek,
     leagueHistory, hwangAi,
     showFullThisWeekCard, showPlayoffWeekScoresCard, showTrendCards, showBubbleCard,
+    showTankRaceCard, showDraftPreviewCard,
   ]);
 
   return {
@@ -156,6 +165,7 @@ export function useHomeCardElements({
     lastWeek,
     topPf,
     tankRace,
+    draftPreview,
     bubble,
     playoff,
     playoffWeekScores,

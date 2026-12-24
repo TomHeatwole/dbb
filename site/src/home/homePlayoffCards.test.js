@@ -13,6 +13,8 @@ describe('homePlayoffCards', () => {
       playoffChrome: false,
       playoffCardClass: '',
       showBubbleCard: true,
+      showTankRaceCard: true,
+      showDraftPreviewCard: false,
     });
   });
 
@@ -26,11 +28,15 @@ describe('homePlayoffCards', () => {
       playoffChrome: true,
       playoffCardClass: PLAYOFF_HOME_CARD_CLASS,
       showBubbleCard: false,
+      showTankRaceCard: false,
+      showDraftPreviewCard: true,
     });
     expect(homePlayoffCards({ week: 17, season: 2026 })).toMatchObject({
       mode: 'standings',
       showPlayoffWeekScoresCard: true,
       playoffChrome: true,
+      showTankRaceCard: false,
+      showDraftPreviewCard: true,
     });
     expect(homePlayoffCards({ week: 16, season: 2024 })).toMatchObject({
       mode: 'standings',
@@ -65,6 +71,8 @@ describe('homePlayoffCards', () => {
       mode: 'picture',
       showPlayoffMatchupsCard: false,
       showBubbleCard: true,
+      showTankRaceCard: true,
+      showDraftPreviewCard: false,
       playoffChrome: false,
     });
     expect(homePlayoffCards({ week: 15, season: 2025 })).toMatchObject({
@@ -72,6 +80,8 @@ describe('homePlayoffCards', () => {
       showPlayoffMatchupsCard: true,
       showChampionshipCard: false,
       showBubbleCard: false,
+      showTankRaceCard: false,
+      showDraftPreviewCard: true,
     });
     expect(homePlayoffCards({ week: 16, season: '2025' }).mode).toBe('matchups');
   });

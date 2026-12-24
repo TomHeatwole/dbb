@@ -114,8 +114,11 @@ function HomePage() {
     showChampionshipCard,
     showCumulativeStandingsCard,
     showPlayoffWeekScoresCard,
+    showTankRaceCard,
+    showDraftPreviewCard,
   } = playoffCards;
   const showBubbleCard = showTrendCards && playoffCards.showBubbleCard;
+  const showTankRace = showTrendCards && showTankRaceCard;
 
   const cards = useHomeCardElements({
     safeWeekForCards,
@@ -128,6 +131,8 @@ function HomePage() {
     showChampionshipCard,
     showCumulativeStandingsCard,
     showPlayoffWeekScoresCard,
+    showTankRaceCard,
+    showDraftPreviewCard,
   });
 
   const gridRef = useRef(null);
@@ -201,7 +206,9 @@ function HomePage() {
     // 3) On the Bubble (until week 14 is complete)
     // 4) Race for the PF
     // 5) Week 14 Top Scores
-    // 6) Race for the 1.01
+    // 6) Race for the 1.01 / 1.02 until week 14 is complete
+    // During playoffs, Draft Preview is the 4th card: after playoffs,
+    // this week's scores, and the account card.
     // 7) Commissioner Note
     // 8) Podcast
     return (
@@ -214,12 +221,13 @@ function HomePage() {
           {cards.auth}
           {!isPwa && isIos ? <IosShortcutNoticeCard /> : null}
           {showPlayoffWeekScoresCard ? null : cards.playoff}
+          {showDraftPreviewCard ? cards.draftPreview : null}
           {cards.hotTeam}
           {showThisWeekCard && !showPlayoffWeekScoresCard ? cards.thisWeek : null}
           {showBubbleCard ? cards.bubble : null}
           {showTrendCards ? cards.topPf : null}
           {cards.lastWeek}
-          {showTrendCards ? cards.tankRace : null}
+          {showTankRace ? cards.tankRace : null}
           {cards.leagueHistory}
           {cards.hwangAi}
           <CommissionerNoteCard />
@@ -242,7 +250,11 @@ function HomePage() {
           left={cards.inSeasonDesktopSplit.left}
           right={cards.inSeasonDesktopSplit.right}
           pinnedTopLeft={showPlayoffWeekScoresCard ? null : cards.auth}
-          stickyIds={showPlayoffWeekScoresCard ? ['playoffs', 'playoff-week-scores'] : []}
+          stickyIds={
+            showPlayoffWeekScoresCard
+              ? ['playoffs', 'playoff-week-scores', ...(showDraftPreviewCard ? ['draft-preview'] : [])]
+              : (showDraftPreviewCard ? ['playoffs', 'draft-preview'] : [])
+          }
           onLayoutReady={onSplitLayoutReady}
           allowRebalance={showLoader}
         />

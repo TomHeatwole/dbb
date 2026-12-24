@@ -72,6 +72,12 @@ function sumWeekRange(weeksData, players, idMap, seasonTotalsMap, startWeek, end
   return totals;
 }
 
+/** Best-ball points from `startWeek` through `endWeek`, inclusive. */
+export function bestBallTotalsForRange(weeksData, players, idMap, startWeek, endWeek) {
+  const seasonTotalsMap = getPlayerSeasonTotalsMap(weeksData);
+  return sumWeekRange(weeksData, players, idMap, seasonTotalsMap, startWeek, endWeek);
+}
+
 function sumWeeks(weeksData, players, idMap, seasonTotalsMap, throughWeek) {
   return sumWeekRange(weeksData, players, idMap, seasonTotalsMap, 1, throughWeek);
 }
