@@ -1,7 +1,7 @@
 {
-  "updatedAt": "2026-10-16T20:31:18.860Z",
-  "latestFile": "2026-10-16T203118860Z.json",
-  "latestHash": "93531a9ec1a0d6d590533cee315809ef09d84dfe9fddaa6342453ab9885dc55c",
+  "updatedAt": "2026-12-20T22:57:20.357Z",
+  "latestFile": "2026-12-20T225720357Z.json",
+  "latestHash": "2c6e1d95f07419b991921b4c2edbe3c1f9d9fd5b7ea50d5e8564795b642411cc",
   "snapshots": [
     {
       "capturedAt": "2026-10-03T12:57:10.235Z",
@@ -16,6 +16,13 @@
       "offerCount": 101,
       "betCount": 17,
       "contentHash": "93531a9ec1a0d6d590533cee315809ef09d84dfe9fddaa6342453ab9885dc55c"
+    },
+    {
+      "capturedAt": "2026-12-20T22:57:20.357Z",
+      "file": "2026-12-20T225720357Z.json",
+      "offerCount": 104,
+      "betCount": 18,
+      "contentHash": "2c6e1d95f07419b991921b4c2edbe3c1f9d9fd5b7ea50d5e8564795b642411cc"
     }
   ]
 }

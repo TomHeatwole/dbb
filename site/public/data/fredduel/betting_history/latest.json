@@ -1,6 +1,6 @@
 {
-  "capturedAt": "2026-10-16T20:31:18.860Z",
-  "contentHash": "93531a9ec1a0d6d590533cee315809ef09d84dfe9fddaa6342453ab9885dc55c",
+  "capturedAt": "2026-12-20T22:57:20.357Z",
+  "contentHash": "2c6e1d95f07419b991921b4c2edbe3c1f9d9fd5b7ea50d5e8564795b642411cc",
   "offers": [
     {
       "id": 1,
@@ -2192,6 +2192,74 @@
       "status": "expired",
       "expiresAt": "2026-10-02T19:12:15.360Z",
       "createdAt": "2026-09-25T19:12:15.669Z"
+    },
+    {
+      "id": 102,
+      "creatorId": "1b9fbb66-87df-4f14-8516-f7e4de41eb7c",
+      "creatorName": "sleeperdotcom",
+      "marketKind": "season",
+      "market": {
+        "kind": "season",
+        "outcome": "miss_playoffs",
+        "teamName": "Team MrZaccheaus",
+        "teamRosterId": 2
+      },
+      "title": "Team MrZaccheaus to miss the playoffs",
+      "description": "",
+      "line": -450,
+      "maxExposure": 200,
+      "remainingExposure": 177.78,
+      "maxExposurePerPerson": null,
+      "minTake": 1,
+      "status": "expired",
+      "expiresAt": "2026-12-06T04:18:10.464Z",
+      "createdAt": "2026-12-05T04:18:11.128Z"
+    },
+    {
+      "id": 103,
+      "creatorId": "1b9fbb66-87df-4f14-8516-f7e4de41eb7c",
+      "creatorName": "sleeperdotcom",
+      "marketKind": "season",
+      "market": {
+        "kind": "season",
+        "outcome": "finish_above_team",
+        "teamName": "Team seanjcrow",
+        "opponentName": "Eat It While She Sleeper",
+        "teamRosterId": 4,
+        "opponentRosterId": 10
+      },
+      "title": "Team seanjcrow to finish better than Eat It While She Sleeper in the standings",
+      "description": "",
+      "line": -150,
+      "maxExposure": 250,
+      "remainingExposure": 250,
+      "maxExposurePerPerson": null,
+      "minTake": 1,
+      "status": "expired",
+      "expiresAt": "2026-12-06T04:20:51.465Z",
+      "createdAt": "2026-12-05T04:20:52.278Z"
+    },
+    {
+      "id": 104,
+      "creatorId": "1b9fbb66-87df-4f14-8516-f7e4de41eb7c",
+      "creatorName": "sleeperdotcom",
+      "marketKind": "season",
+      "market": {
+        "kind": "season",
+        "outcome": "win_league",
+        "teamName": "Team seanjcrow",
+        "teamRosterId": 4
+      },
+      "title": "Team seanjcrow to win the league",
+      "description": "",
+      "line": 200,
+      "maxExposure": 300,
+      "remainingExposure": 300,
+      "maxExposurePerPerson": null,
+      "minTake": 1,
+      "status": "expired",
+      "expiresAt": "2026-12-08T04:23:15.468Z",
+      "createdAt": "2026-12-05T04:23:16.335Z"
     }
   ],
   "bets": [
@@ -2206,11 +2274,11 @@
       "line": -150,
       "takerStake": 60,
       "creatorRisk": 40,
-      "status": "live",
-      "result": null,
-      "settledAt": null,
-      "settledBy": null,
-      "settlementNote": "",
+      "status": "settled",
+      "result": "taker",
+      "settledAt": "2026-12-15T03:23:22.330Z",
+      "settledBy": "auto",
+      "settlementNote": "5 teams scored more than 1958.2",
       "createdAt": "2026-09-10T03:20:54.197Z"
     },
     {
@@ -2242,11 +2310,11 @@
       "line": 100,
       "takerStake": 40,
       "creatorRisk": 40,
-      "status": "live",
-      "result": null,
-      "settledAt": null,
-      "settledBy": null,
-      "settlementNote": "",
+      "status": "settled",
+      "result": "creator",
+      "settledAt": "2026-12-15T03:23:22.330Z",
+      "settledBy": "auto",
+      "settlementNote": "6 teams scored more than 1822.2",
       "createdAt": "2026-09-10T03:22:21.857Z"
     },
     {
@@ -2260,11 +2328,11 @@
       "line": -250,
       "takerStake": 100,
       "creatorRisk": 40,
-      "status": "live",
-      "result": null,
-      "settledAt": null,
-      "settledBy": null,
-      "settlementNote": "",
+      "status": "settled",
+      "result": "creator",
+      "settledAt": "2026-12-15T03:23:22.330Z",
+      "settledBy": "auto",
+      "settlementNote": "4 teams scored more than 1961.8",
       "createdAt": "2026-09-10T03:23:03.864Z"
     },
     {
@@ -2278,11 +2346,11 @@
       "line": 100,
       "takerStake": 20,
       "creatorRisk": 20,
-      "status": "live",
-      "result": null,
-      "settledAt": null,
-      "settledBy": null,
-      "settlementNote": "",
+      "status": "settled",
+      "result": "taker",
+      "settledAt": "2026-12-15T03:23:22.330Z",
+      "settledBy": "auto",
+      "settlementNote": "3 ahead, 4 at-or-above 1962.9",
       "createdAt": "2026-09-10T03:23:21.066Z"
     },
     {
@@ -2332,11 +2400,11 @@
       "line": 100,
       "takerStake": 50,
       "creatorRisk": 50,
-      "status": "live",
-      "result": null,
-      "settledAt": null,
-      "settledBy": null,
-      "settlementNote": "",
+      "status": "settled",
+      "result": "taker",
+      "settledAt": "2026-12-15T03:23:22.330Z",
+      "settledBy": "auto",
+      "settlementNote": "3 ahead, 4 at-or-above 1962.9",
       "createdAt": "2026-09-10T16:51:18.879Z"
     },
     {
@@ -2350,11 +2418,11 @@
       "line": 100,
       "takerStake": 60,
       "creatorRisk": 60,
-      "status": "live",
-      "result": null,
-      "settledAt": null,
-      "settledBy": null,
-      "settlementNote": "",
+      "status": "settled",
+      "result": "creator",
+      "settledAt": "2026-12-15T03:23:22.330Z",
+      "settledBy": "auto",
+      "settlementNote": "6 teams scored more than 1822.2",
       "createdAt": "2026-09-10T18:49:06.488Z"
     },
     {
@@ -2440,11 +2508,11 @@
       "line": -110,
       "takerStake": 45,
       "creatorRisk": 40.91,
-      "status": "live",
-      "result": null,
-      "settledAt": null,
-      "settledBy": null,
-      "settlementNote": "",
+      "status": "settled",
+      "result": "creator",
+      "settledAt": "2026-12-15T03:23:22.330Z",
+      "settledBy": "auto",
+      "settlementNote": "3 ahead, 4 at-or-above 1962.9",
       "createdAt": "2026-09-13T10:24:27.863Z"
     },
     {
@@ -2476,11 +2544,11 @@
       "line": -1085,
       "takerStake": 1085,
       "creatorRisk": 100,
-      "status": "live",
-      "result": null,
-      "settledAt": null,
-      "settledBy": null,
-      "settlementNote": "",
+      "status": "settled",
+      "result": "taker",
+      "settledAt": "2026-12-15T03:23:22.330Z",
+      "settledBy": "auto",
+      "settlementNote": "1 ahead, 2 at-or-above 2176.8",
       "createdAt": "2026-09-24T18:26:43.862Z"
     },
     {
@@ -2494,12 +2562,30 @@
       "line": 100,
       "takerStake": 25,
       "creatorRisk": 25,
-      "status": "live",
-      "result": null,
-      "settledAt": null,
-      "settledBy": null,
-      "settlementNote": "",
+      "status": "settled",
+      "result": "creator",
+      "settledAt": "2026-12-05T04:23:49.071Z",
+      "settledBy": "manual",
+      "settlementNote": "Graded by hand: no.",
       "createdAt": "2026-09-26T03:06:36.152Z"
+    },
+    {
+      "id": 18,
+      "offerId": 102,
+      "offerTitle": "Team MrZaccheaus to miss the playoffs",
+      "creatorId": "1b9fbb66-87df-4f14-8516-f7e4de41eb7c",
+      "creatorName": "sleeperdotcom",
+      "takerId": "1695080a-f7c7-4121-847a-8dda053220cc",
+      "takerName": "MrZaccheaus",
+      "line": -450,
+      "takerStake": 100,
+      "creatorRisk": 22.22,
+      "status": "settled",
+      "result": "taker",
+      "settledAt": "2026-12-15T03:23:22.330Z",
+      "settledBy": "auto",
+      "settlementNote": "5 teams scored more than 1958.2",
+      "createdAt": "2026-12-05T04:57:28.417Z"
     }
   ]
 }

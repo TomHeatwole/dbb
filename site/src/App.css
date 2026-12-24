@@ -6871,6 +6871,20 @@ h1.info-title {
   gap: 0.4rem;
   flex-wrap: wrap;
 }
+.yoffs-matchup-team-id {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.yoffs-matchup-team-bottom--right .yoffs-matchup-team-id {
+  justify-content: flex-end;
+}
+.yoffs-matchup-team-bottom--right .yoffs-bracket-seed {
+  margin-right: 0;
+  margin-left: 0.35rem;
+}
 
 .yoffs-matchup-week-proj.hproj-hint {
   margin-left: 0.15em;
@@ -7385,8 +7399,12 @@ html {
   .mobile-info-container .yoffs-matchup-team-bottom--right {
     align-items: flex-end;
   }
-  .mobile-info-container .yoffs-matchup-team-bottom .yoffs-bracket-name {
+  .mobile-info-container .yoffs-matchup-team-id {
     order: 0;
+    width: 100%;
+  }
+  .mobile-info-container .yoffs-matchup-team-bottom--right .yoffs-matchup-team-id {
+    justify-content: flex-end;
   }
   .mobile-info-container .yoffs-matchup-team-bottom .yoffs-matchup-week-proj,
   .mobile-info-container .yoffs-matchup-team-bottom .yoffs-matchup-skel {

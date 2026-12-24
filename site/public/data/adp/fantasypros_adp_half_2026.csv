@@ -87,7 +87,7 @@ rank,name,fp_id,player_slug,team,bye_week,position,pos_rank,yahoo,sleeper,rtspor
 86,Trevor Lawrence,19780,trevor-lawrence,JAC,7,QB,10,79,98,82,84,86.3,7523
 87,Chuba Hubbard,19792,chuba-hubbard,CAR,5,RB,33,88,81,90,87,86.3,7594
 88,Michael Wilson,25333,michael-wilson,ARI,14,WR,36,100,90,72,93,87.3,10232
-89,J.K. Dobbins,19245,jk-dobbins,DEN,10,RB,34,90,85,87,86,87.3,6806
+89,J.K. Dobbins,19245,jk-dobbins,JAC,7,RB,34,90,85,87,86,87.3,6806
 90,RJ Harvey,27142,rj-harvey,DEN,10,RB,35,113,83,68,104,88,12489
 91,Courtland Sutton,17253,courtland-sutton,DEN,10,WR,37,109,80,80,96,89.7,5045
 92,Blake Corum,23013,blake-corum,LAR,11,RB,36,99,92,88,88,93,11586
@@ -108,7 +108,7 @@ rank,name,fp_id,player_slug,team,bye_week,position,pos_rank,yahoo,sleeper,rtspor
 107,Stefon Diggs,13981,stefon-diggs,WAS,7,WR,42,107,109,112,105,109.3,2449
 108,Jordan Addison,23107,jordan-addison,MIN,6,WR,43,120,101,108,110,109.7,9756
 109,Kenny Gainwell,23310,kenneth-gainwell,TB,10,RB,40,129,108,93,114,110,7567
-110,Josh Downs,24706,josh-downs,IND,13,WR,44,103,114,113,97,110,9500
+110,Josh Downs,24706,josh-downs,KC,5,WR,44,103,114,113,97,110,9500
 111,Brock Purdy,19797,brock-purdy,SF,8,QB,14,96,127,114,103,112.3,8183
 112,Patrick Mahomes II,16413,patrick-mahomes,KC,5,QB,15,105,116,116,122,112.3,4046
 113,Houston Texans DST,8120,,,8,DST,2,93,104,142,112,113,
@@ -169,7 +169,7 @@ rank,name,fp_id,player_slug,team,bye_week,position,pos_rank,yahoo,sleeper,rtspor
 168,Chig Okonkwo,23982,chigoziem-okonkwo,WAS,7,TE,18,163,189,170,175,174,8210
 169,T.J. Hockenson,18290,tj-hockenson,MIN,6,TE,19,172,184,167,191,174.3,5844
 170,C.J. Stroud,23071,cj-stroud,HOU,8,QB,24,155,206,163,183,174.7,9758
-171,Keenan Allen,11616,keenan-allen,IND,13,WR,61,153,178,194,171,175,1479
+171,Keenan Allen,11616,keenan-allen,SF,8,WR,61,153,178,194,171,175,1479
 172,Brenton Strange,25345,brenton-strange,JAC,7,TE,20,183,167,175,174,175,9480
 173,Ray Davis,26191,ray-davis,BUF,7,RB,58,142,205,181,182,176,11575
 174,Jalen Nailor,24177,jalen-nailor,LV,13,WR,62,176,169,183,189,176,8180
@@ -178,9 +178,9 @@ rank,name,fp_id,player_slug,team,bye_week,position,pos_rank,yahoo,sleeper,rtspor
 177,New England Patriots DST,8180,,,11,DST,6,198,137,200,154,178.3,
 178,Dalton Schultz,17349,dalton-schultz,HOU,8,TE,22,152,203,180,159,178.3,5001
 179,Cam Ward,24755,cam-ward,TEN,9,QB,26,137,228,171,217,178.7,12522
-180,Aaron Rodgers,9001,aaron-rodgers,PIT,9,QB,27,122,241,178,238,180.3,96
+180,Aaron Rodgers,9001,aaron-rodgers,,,QB,27,122,241,178,238,180.3,96
 181,Denzel Boston,27339,denzel-boston,CLE,11,WR,63,197,171,177,166,181.7,13346
-182,Daniel Jones,18232,daniel-jones,IND,13,QB,28,168,218,165,197,183.7,5870
+182,Daniel Jones,18232,daniel-jones,ATL,11,QB,28,168,218,165,197,183.7,5870
 183,Isiah Pacheco,24333,isiah-pacheco,DET,6,RB,59,150,194,208,218,184,8205
 184,Minnesota Vikings DST,8170,,,6,DST,7,205,157,203,147,188.3,
 185,Jacksonville Jaguars DST,8140,,,7,DST,8,218,159,190,158,189,
@@ -228,11 +228,11 @@ rank,name,fp_id,player_slug,team,bye_week,position,pos_rank,yahoo,sleeper,rtspor
 227,Travis Hunter,26034,travis-hunter,JAC,7,WR,76,146,,267,203,206.5,
 228,New York Giants DST,8200,,,8,DST,18,166,,248,263,207,
 229,Buffalo Bills DST,8030,,,7,DST,19,178,,244,234,211,
-230,Jauan Jennings,19590,jauan-jennings,MIN,6,WR,77,,233,192,265,212.5,7049
+230,Jauan Jennings,19590,jauan-jennings,,,WR,77,,233,192,265,212.5,7049
 231,Adonai Mitchell,24357,adonai-mitchell,NYJ,13,WR,78,,222,209,184,215.5,11625
 232,Tre' Harris,26215,tre-harris,LAC,7,WR,79,,229,205,270,217,12509
 233,Nicholas Singleton,24343,nick-singleton,TEN,9,RB,63,,212,226,256,219,13288
-234,Jacoby Brissett,15642,jacoby-brissett,ARI,14,QB,29,,271,173,244,222,3257
+234,Jacoby Brissett,15642,jacoby-brissett,BAL,13,QB,29,,271,173,244,222,3257
 235,Kimani Vidal,26355,kimani-vidal,LAC,7,RB,64,,226,218,276,222,11647
 236,Pat Bryant,27211,pat-bryant,DEN,10,WR,80,,225,224,207,224.5,12492
 237,Jaylen Wright,25987,jaylen-wright,MIA,6,RB,65,,223,228,268,225.5,11643
@@ -240,14 +240,14 @@ rank,name,fp_id,player_slug,team,bye_week,position,pos_rank,yahoo,sleeper,rtspor
 239,Jake Elliott,16540,jake-elliott,PHI,10,K,17,169,,,262,169,4195
 240,Tyler Bass,19760,tyler-bass,BUF,7,K,18,206,,262,259,234,7042
 241,Tank Dell,25361,nathaniel-dell,HOU,8,WR,81,,191,278,236,234.5,9502
-242,Nick Folk,9491,nick-folk,ATL,11,K,19,171,,,274,171,650
+242,Nick Folk,9491,nick-folk,,,K,19,171,,,274,171,650
 243,Wil Lutz,16026,wil-lutz,DEN,10,K,20,213,,257,216,235,3678
 244,Kaytron Allen,24362,kaytron-allen,MIA,6,RB,66,,238,232,220,235,13405
 245,Ryan Flournoy,26398,ryan-flournoy,DAL,14,WR,82,,234,238,212,236,11783
 246,Ted Hurst III,28130,ted-hurst,TB,10,WR,83,,247,233,241,240,13317
 247,Michael Penix Jr.,22973,michael-penix-jr,ATL,11,QB,31,,,184,245,184,11559
 248,Cleveland Browns DST,8070,,,11,DST,20,201,,282,258,241.5,
-249,Tua Tagovailoa,19198,tua-tagovailoa,ATL,11,QB,32,,282,202,,242,6768
+249,Tua Tagovailoa,19198,tua-tagovailoa,,,QB,32,,282,202,,242,6768
 250,Calvin Ridley,17258,calvin-ridley,TEN,9,WR,84,,268,216,222,242,4981
 251,Cairo Santos,13731,cairo-santos,CHI,10,K,21,226,,261,192,243.5,2020
 252,Sean Tucker,23679,sean-tucker,TB,10,RB,67,,266,223,255,244.5,9506
@@ -262,15 +262,15 @@ rank,name,fp_id,player_slug,team,bye_week,position,pos_rank,yahoo,sleeper,rtspor
 261,Gunnar Helm,27109,gunnar-helm,TEN,9,TE,30,,257,246,253,251.5,12502
 262,Spencer Shrader,26763,spencer-shrader,IND,13,K,22,210,,295,215,252.5,12185
 263,Keon Coleman,26019,keon-coleman,BUF,7,WR,86,,252,255,239,253.5,11637
-264,Kirk Cousins,11177,kirk-cousins,LV,13,QB,34,,,213,,213,1166
-265,Najee Harris,19302,najee-harris-rb,NYG,8,RB,73,,,215,210,215,7528
+264,Kirk Cousins,11177,kirk-cousins,MIN,6,QB,34,,,213,,213,1166
+265,Najee Harris,19302,najee-harris-rb,,,RB,73,,,215,210,215,7528
 266,Shedeur Sanders,25968,shedeur-sanders,CLE,11,QB,35,,,219,,219,12524
 267,Carson Beck,22953,carson-beck,ARI,14,QB,36,,,222,,222,13272
 268,Demond Claiborne,28084,demond-claiborne,MIN,6,RB,74,,255,274,251,264.5,13347
 269,Devaughn Vele,26409,devaughn-vele,NO,8,WR,87,,,231,227,231,11834
 270,Chris Brooks,25823,christopher-brooks,GB,11,RB,75,,,234,266,234,11370
 271,Antonio Williams,25418,antonio-williams-wr,WAS,7,WR,88,,244,289,249,266.5,13301
-272,Jaydon Blue,24344,jaydon-blue,PHI,10,RB,76,,236,,,236,12457
+272,Jaydon Blue,24344,jaydon-blue,NO,8,RB,76,,236,,,236,12457
 273,Germie Bernard,26039,germie-bernard,PIT,9,WR,89,,250,288,260,269,13274
 274,Evan Engram,16411,evan-engram,DEN,10,TE,31,,,240,,240,4066
 275,Cade Peterson,26845,cade-peterson,,,QB,37,,240,,,240,12285
@@ -308,7 +308,7 @@ rank,name,fp_id,player_slug,team,bye_week,position,pos_rank,yahoo,sleeper,rtspor
 308,Jaylin Noel,27122,jaylin-noel,HOU,8,WR,95,,,280,228,280,12536
 309,Ollie Gordon II,25984,ollie-gordon,MIA,6,RB,88,,,281,,281,12495
 310,Sawyer Robertson,23035,sawyer-robertson,,,QB,41,,283,,,283,13426
-311,Emari Demercado,25654,emari-demercado,DAL,14,RB,89,,,283,,283,11199
+311,Emari Demercado,25654,emari-demercado,HOU,8,RB,89,,,283,,283,11199
 312,Rashod Bateman,19794,rashod-bateman,BAL,13,WR,96,,,284,226,284,7571
 313,Jeremiah Haydel,23359,jeremiah-haydel,,,WR,97,,285,,,285,7874
 314,Darnell Mooney,19810,darnell-mooney,NYG,8,WR,98,,286,,,286,7090
@@ -332,7 +332,7 @@ rank,name,fp_id,player_slug,team,bye_week,position,pos_rank,yahoo,sleeper,rtspor
 332,Isaiah Davis,25977,isaiah-davis,NYJ,13,RB,92,,,298,,298,11571
 333,T.J. Logan,16481,tj-logan,,,RB,93,,299,,,299,4186
 334,Nay'Quan Wright,24338,nayquan-wright,,,RB,94,,303,,,303,13250
-335,Brandon Aiyuk,19252,brandon-aiyuk,SF,8,WR,107,,304,,,304,6803
+335,Brandon Aiyuk,19252,brandon-aiyuk,WAS,7,WR,107,,304,,,304,6803
 336,Junior Bergen,27552,junior-bergen,,,WR,108,,306,,,306,12743
 337,Broc Rutter,19967,broc-rutter,,,QB,43,,309,,,309,7418
 338,Chandler Morris,28508,chandler-morris,,,QB,44,,310,,,310,13592
@@ -340,7 +340,7 @@ rank,name,fp_id,player_slug,team,bye_week,position,pos_rank,yahoo,sleeper,rtspor
 340,E.J. Warner,28854,ej-warner,,,QB,46,,312,,,312,13989
 341,Taysir Mack,24231,taysir-mack,,,WR,109,,313,,,313,8613
 342,Jeremy Moussa,26910,jeremy-moussa,,,QB,47,,314,,,314,12352
-344,Carter Bradley,26384,carter-bradley,,,QB,48,,318,,,318,11851
+344,Carter Bradley,26384,carter-bradley,JAC,7,QB,48,,318,,,318,11851
 345,Caleb Shudak,24588,caleb-shudak,,,K,24,,319,,,319,8536
 346,Quintin Morris,22820,quintin-morris,JAC,7,TE,46,,320,,,320,7536
 347,Troymaine Pope,16335,troymaine-pope,,,RB,95,,321,,,321,3934
@@ -355,11 +355,11 @@ rank,name,fp_id,player_slug,team,bye_week,position,pos_rank,yahoo,sleeper,rtspor
 356,Connor Bazelak,27585,connor-bazelak,,,QB,49,,333,,,333,12776
 357,La'Michael Pettway,26076,lamichael-pettway,,,TE,49,,336,,,336,11540
 358,Noah Brown,16443,noah-brown,,,WR,116,,337,,,337,4234
-359,Lawrence Keys III,26608,lawrence-keys-iii,DET,6,WR,117,,339,,,339,12001
+359,Lawrence Keys III,26608,lawrence-keys-iii,,,WR,117,,339,,,339,12001
 360,Mike White,17447,mike-white,,,QB,50,,342,,,342,5089
 361,Ryan Izzo,17541,ryan-izzo,,,TE,50,,343,,,343,5094
 362,Isaac Rex,26430,isaac-rex,,,TE,51,,344,,,344,12126
 363,John Brown,12231,john-brown,,,WR,118,,345,,,345,2238
-364,Cam Miller,27289,cam-miller,,,QB,51,,348,,,348,12688
+364,Cam Miller,27289,cam-miller,GB,11,QB,51,,348,,,348,12688
 365,Garrett Gilbert,12302,garrett-gilbert,,,QB,52,,349,,,349,2229
 366,Anthony McFarland Jr.,19366,anthony-mcfarland,,,RB,96,,350,,,350,6878

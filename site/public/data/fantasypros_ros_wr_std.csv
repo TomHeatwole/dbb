@@ -1,150 +1,136 @@
 rank,name,team,position,tier,sleeper_id
 1,Jaxon Smith-Njigba,SEA,WR,,9488
-2,Puka Nacua,LAR,WR,,9493
-3,Ja'Marr Chase,CIN,WR,,7564
-4,Amon-Ra St. Brown,DET,WR,,7547
-5,CeeDee Lamb,DAL,WR,,6786
-6,Zay Flowers,BAL,WR,,9997
-7,Nico Collins,HOU,WR,,7569
-8,Drake London,ATL,WR,,8112
-9,Chris Olave,NO,WR,,8144
-10,Christian Watson,GB,WR,,8167
-11,Parker Washington,JAC,WR,,9487
-12,Malik Nabers,NYG,WR,,11632
-13,Justin Jefferson,MIN,WR,,6794
-14,Tetairoa McMillan,CAR,WR,,12526
+2,Ja'Marr Chase,CIN,WR,,7564
+3,CeeDee Lamb,DAL,WR,,6786
+4,Christian Watson,GB,WR,,8167
+5,Justin Jefferson,MIN,WR,,6794
+6,Amon-Ra St. Brown,DET,WR,,7547
+7,Matthew Golden,GB,WR,,12501
+8,Tee Higgins,CIN,WR,,6801
+9,Zay Flowers,BAL,WR,,9997
+10,Parker Washington,JAC,WR,,9487
+11,Chris Olave,NO,WR,,8144
+12,Tetairoa McMillan,CAR,WR,,12526
+13,Malik Nabers,NYG,WR,,11632
+14,Drake London,ATL,WR,,8112
 15,George Pickens,DAL,WR,,8137
-16,Davante Adams,LAR,WR,,2133
-17,Garrett Wilson,NYJ,WR,,8146
-18,Mike Evans,SF,WR,,2216
-19,Tee Higgins,CIN,WR,,6801
-20,Matthew Golden,GB,WR,,12501
-21,DeVonta Smith,PHI,WR,,7525
-22,A.J. Brown,NE,WR,,5859
-23,Jameson Williams,DET,WR,,8148
-24,Michael Wilson,ARI,WR,,10232
-25,DJ Moore,BUF,WR,,4983
-26,Jaylen Waddle,DEN,WR,,7526
-27,Luther Burden III,CHI,WR,,12519
-28,Emeka Egbuka,TB,WR,,12514
-29,Rashee Rice,KC,WR,,10229
-30,Terry McLaurin,WAS,WR,,5927
-31,Jalen Coker,CAR,WR,,11646
-32,Rome Odunze,CHI,WR,,11620
-33,DK Metcalf,PIT,WR,,5846
-34,Carnell Tate,TEN,WR,,13279
-35,Ladd McConkey,LAC,WR,,11635
-36,Denzel Boston,CLE,WR,,13346
-37,Stefon Diggs,WAS,WR,,2449
-38,Josh Downs,IND,WR,,9500
-39,Xavier Worthy,KC,WR,,11624
-40,KC Concepcion Jr.,CLE,WR,,13298
-41,Jordan Addison,MIN,WR,,9756
-42,Deebo Samuel Sr.,SF,WR,,5872
-43,Jakobi Meyers,JAC,WR,,5947
-44,Romeo Doubs,NE,WR,,8121
-45,Makai Lemon,PHI,WR,,13294
-46,Courtland Sutton,DEN,WR,,5045
-47,Dontayvion Wicks,PHI,WR,,9486
-48,Jordyn Tyson,NO,WR,,13281
-49,Devaughn Vele,NO,WR,,11834
-50,Khalil Shakir,BUF,WR,,8134
-51,Adonai Mitchell,NYJ,WR,,11625
-52,Chris Godwin Jr.,TB,WR,,4037
+16,Nico Collins,HOU,WR,,7569
+17,Carnell Tate,TEN,WR,,13279
+18,Jameson Williams,DET,WR,,8148
+19,DJ Moore,BUF,WR,,4983
+20,Rome Odunze,CHI,WR,,11620
+21,Luther Burden III,CHI,WR,,12519
+22,DeVonta Smith,PHI,WR,,7525
+23,Mike Evans,SF,WR,,2216
+24,Garrett Wilson,NYJ,WR,,8146
+25,Ladd McConkey,LAC,WR,,11635
+26,KC Concepcion Jr.,CLE,WR,,13298
+27,Pat Bryant,DEN,WR,,12492
+28,Davante Adams,LAR,WR,,2133
+29,Josh Downs,KC,WR,,9500
+30,DK Metcalf,PIT,WR,,5846
+31,Stefon Diggs,WAS,WR,,2449
+32,Jakobi Meyers,JAC,WR,,5947
+33,Rashee Rice,KC,WR,,10229
+34,Emeka Egbuka,TB,WR,,12514
+35,Khalil Shakir,BUF,WR,,8134
+36,Jalen Coker,CAR,WR,,11646
+37,Deebo Samuel Sr.,SF,WR,,5872
+38,Jaylen Waddle,DEN,WR,,7526
+39,Keenan Allen,SF,WR,,1479
+40,Ted Hurst III,TB,WR,,13317
+41,Elic Ayomanor,TEN,WR,,12499
+42,Denzel Boston,CLE,WR,,13346
+43,Jordyn Tyson,NO,WR,,13281
+44,Jordan Addison,MIN,WR,,9756
+45,Caleb Douglas,MIA,WR,,13296
+46,Konata Mumpfield,LAR,WR,,12718
+47,Antonio Williams,WAS,WR,,13301
+48,Xavier Hutchinson,HOU,WR,,10218
+49,Malachi Fields,NYG,WR,,13285
+50,Makai Lemon,PHI,WR,,13294
+51,Omar Cooper Jr.,NYJ,WR,,13276
+52,Adonai Mitchell,NYJ,WR,,11625
 53,Marvin Harrison Jr.,HOU,WR,,11628
-54,Germie Bernard,PIT,WR,,13274
-55,Wan'Dale Robinson,TEN,WR,,8126
-56,Malik Washington,MIA,WR,,11610
-57,Alec Pierce,IND,WR,,8142
-58,Brian Thomas Jr.,JAC,WR,,11631
-59,Tre Tucker,LV,WR,,10213
-60,Quentin Johnston,LAC,WR,,9754
-61,Tre' Harris,LAC,WR,,12509
-62,Keenan Allen,IND,WR,,1479
-63,Rashid Shaheed,SEA,WR,,8676
-64,Kalif Raymond,CHI,WR,,3634
-65,Chris Bell,MIA,WR,,13311
-66,Rashod Bateman,BAL,WR,,7571
-67,Antonio Williams,WAS,WR,,13301
-68,Caleb Douglas,MIA,WR,,13296
-69,De'Zhaun Stribling,SF,WR,,13417
-70,Malachi Fields,NYG,WR,,13285
-71,Keon Coleman,BUF,WR,,11637
-72,Ryan Flournoy,DAL,WR,,11783
-73,Ja'Kobi Lane,BAL,WR,,13293
-74,Kendrick Bourne,ARI,WR,,4454
-75,Jaylin Noel,HOU,WR,,12536
-76,Roman Wilson,PIT,WR,,11630
-77,Kayshon Boutte,HOU,WR,,9504
-78,Michael Pittman Jr.,PIT,WR,,6819
-79,Ted Hurst III,TB,WR,,13317
-80,Isaac TeSlaa,DET,WR,,12535
-81,Pat Bryant,DEN,WR,,12492
-82,Omar Cooper Jr.,NYJ,WR,,13276
-83,Jauan Jennings,MIN,WR,,7049
-84,Cooper Kupp,SEA,WR,,4039
-85,Jalen Nailor,LV,WR,,8180
-86,Calvin Ridley,TEN,WR,,4981
-87,Tyreek Hill,FA,WR,,3321
-88,Jerry Jeudy,CLE,WR,,6783
-89,Jalen McMillan,TB,WR,,11618
-90,Cyrus Allen,KC,WR,,13413
-91,Christian Kirk,SF,WR,,4950
-92,Konata Mumpfield,LAR,WR,,12718
-93,Darnell Mooney,NYG,WR,,7090
-94,Kyle Williams,NE,WR,,12547
+54,Tank Dell,HOU,WR,,9502
+55,Harrison Wallace III,ARI,WR,,13670
+56,Tre Tucker,LV,WR,,10213
+57,Ja'Kobi Lane,BAL,WR,,13293
+58,Romeo Doubs,NE,WR,,8121
+59,DeMario Douglas,NE,WR,,9501
+60,Ryan Flournoy,DAL,WR,,11783
+61,Chris Bell,MIA,WR,,13311
+62,Germie Bernard,PIT,WR,,13274
+63,Devaughn Vele,NO,WR,,11834
+64,Mack Hollins,NE,WR,,4177
+65,Isaac TeSlaa,DET,WR,,12535
+66,Quentin Johnston,LAC,WR,,9754
+67,Xavier Worthy,KC,WR,,11624
+68,De'Zhaun Stribling,SF,WR,,13417
+69,Tre' Harris,LAC,WR,,12509
+70,Josh Cameron,JAC,WR,,13394
+71,Courtland Sutton,DEN,WR,,5045
+72,Jerry Jeudy,CLE,WR,,6783
+73,Cyrus Allen,KC,WR,,13413
+74,Jordan Watkins,SF,WR,,12634
+75,Treylon Burks,WAS,WR,,8135
+76,Cooper Kupp,SEA,WR,,4039
+77,Kalif Raymond,CHI,WR,,3634
+78,Chris Godwin Jr.,TB,WR,,4037
+79,Xavier Restrepo,TEN,WR,,12520
+80,Michael Pittman Jr.,PIT,WR,,6819
+81,Keon Coleman,BUF,WR,,11637
+82,Kayshon Boutte,HOU,WR,,9504
+83,Rashod Bateman,BAL,WR,,7571
+84,Brandon Aiyuk,WAS,WR,,6803
+85,Darnell Mooney,NYG,WR,,7090
+86,Roman Wilson,PIT,WR,,11630
+87,Brian Thomas Jr.,JAC,WR,,11631
+88,Jack Bech,LV,WR,,12483
+89,Savion Williams,GB,WR,,12482
+90,Anthony Gould,IND,WR,,11762
+91,Rashid Shaheed,SEA,WR,,8676
+92,Reggie Virgil,ARI,WR,,13297
+93,Jalen McMillan,TB,WR,,11618
+94,Jahan Dotson,ATL,WR,,8119
 95,Travis Hunter,JAC,WR,,
-96,Bryce Lance,NO,WR,,13420
-97,Mack Hollins,NE,WR,,4177
-98,Dohnte Meyers,CIN,WR,,13264
-99,Joshua Palmer,BUF,WR,,7670
-100,DeMario Douglas,NE,WR,,9501
-101,Troy Franklin,DEN,WR,,11627
-102,Kevin Coleman Jr.,MIA,WR,,13338
-103,Zachariah Branch,ATL,WR,,13320
-104,Elijah Sarratt,BAL,WR,,13268
-105,Efton Chism III,NE,WR,,12542
-106,Elic Ayomanor,TEN,WR,,12499
-107,Andrei Iosivas,CIN,WR,,10226
-108,Jahan Dotson,ATL,WR,,8119
-109,Chimere Dike,TEN,WR,,12540
-110,Xavier Hutchinson,HOU,WR,,10218
-111,Skyler Bell,BUF,WR,,13402
-112,Jack Bech,LV,WR,,12483
-113,Marvin Mims Jr.,DEN,WR,,9494
-114,Darius Cooper,PHI,WR,,13150
-115,Xavier Legette,CAR,WR,,11626
-116,Tank Dell,HOU,WR,,9502
-117,Tory Horton,SEA,WR,,12497
-118,Isaiah Bond,CLE,WR,,12503
-119,Brenen Thompson,LAC,WR,,13380
-120,Hollywood Brown,PHI,WR,,5848
-121,Darius Slayton,FA,WR,,6149
-122,Jalen Tolbert,MIA,WR,,8117
-123,Tyquan Thornton,KC,WR,,8188
-124,CJ Daniels,LAR,WR,,13270
-125,Tez Johnson,TB,WR,,12485
-126,Zavion Thomas,CHI,WR,,13411
-127,Colbie Young,CIN,WR,,13477
-128,Olamide Zaccheaus,ATL,WR,,6271
-129,Cedric Tillman,NO,WR,,10444
-130,Barion Brown,NO,WR,,13533
-131,Tutu Atwell,LAR,WR,,7562
-132,Jalen Royals,KC,WR,,12505
-133,Savion Williams,GB,WR,,12482
-134,Malik Benson,LV,WR,,13329
-135,Josh Cameron,JAC,WR,,13394
-136,Brandon Aiyuk,SF,WR,,6803
-137,Odell Beckham Jr.,MIN,WR,,2078
-138,Ty James,FA,WR,,11906
-139,Demarcus Robinson,SF,WR,,3286
-140,Treylon Burks,WAS,WR,,8135
-141,Cody White,LV,WR,,7039
-142,Luke McCaffrey,WAS,WR,,11650
-143,Jaylin Lane,WAS,WR,,12641
-144,Tai Felton,MIN,WR,,12496
-145,Brycen Tremayne,CAR,WR,,11157
-146,Dont'e Thornton Jr.,LV,WR,,12541
-147,KaVontae Turpin,DAL,WR,,8917
-148,Isaiah Williams,NYJ,WR,,11608
-149,Deion Burks,IND,WR,,13333
+96,Kyle Williams,NE,WR,,12547
+97,Laquon Treadwell,IND,WR,,3155
+98,Demarcus Robinson,SF,WR,,3286
+99,Efton Chism III,NE,WR,,12542
+100,Kevin Coleman Jr.,MIA,WR,,13338
+101,Simi Fehoko,ARI,WR,,7812
+102,Zachariah Branch,ATL,WR,,13320
+103,Andrei Iosivas,CIN,WR,,10226
+104,Calvin Ridley,TEN,WR,,4981
+105,Dohnte Meyers,CIN,WR,,13264
+106,Jalen Nailor,LV,WR,,8180
+107,Darius Cooper,PHI,WR,,13150
+108,Troy Franklin,DEN,WR,,11627
+109,Marvin Mims Jr.,DEN,WR,,9494
+110,Tez Johnson,TB,WR,,12485
+111,Bryce Lance,NO,WR,,13420
+112,Max Hurleman,PIT,WR,,13200
+113,Tory Horton,SEA,WR,,12497
+114,Dontayvion Wicks,PHI,WR,,9486
+115,Tutu Atwell,LAR,WR,,7562
+116,CJ Daniels,LAR,WR,,13270
+117,Van Jefferson,WAS,WR,,6853
+118,Colbie Young,CIN,WR,,13477
+119,Elijah Sarratt,BAL,WR,,13268
+120,Barion Brown,NO,WR,,13533
+121,Brenen Thompson,LAC,WR,,13380
+122,Skyler Bell,BUF,WR,,13402
+123,Xavier Legette,CAR,WR,,11626
+124,Malik Benson,LV,WR,,13329
+125,Jalen Tolbert,MIA,WR,,8117
+126,Odell Beckham Jr.,MIN,WR,,2078
+127,Olamide Zaccheaus,ATL,WR,,6271
+128,Isaiah Bond,CLE,WR,,12503
+129,Jalen Royals,KC,WR,,12505
+130,Luke McCaffrey,WAS,WR,,11650
+131,Jaylin Lane,WAS,WR,,12641
+132,Zavion Thomas,CHI,WR,,13411
+133,Cedric Tillman,NO,WR,,10444
+134,Tai Felton,MIN,WR,,12496
+135,Brycen Tremayne,CAR,WR,,11157

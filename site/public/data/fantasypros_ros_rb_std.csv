@@ -1,113 +1,109 @@
 rank,name,team,position,tier,sleeper_id
 1,Jahmyr Gibbs,DET,RB,,9221
-2,Bijan Robinson,ATL,RB,,9509
-3,Kenneth Walker III,KC,RB,,8151
-4,Jonathan Taylor,IND,RB,,6813
-5,Derrick Henry,BAL,RB,,3198
-6,James Cook III,BUF,RB,,8138
-7,Kyren Williams,LAR,RB,,8150
-8,Javonte Williams,DAL,RB,,7588
-9,Christian McCaffrey,SF,RB,,4034
-10,D'Andre Swift,CHI,RB,,6790
-11,Chuba Hubbard,CAR,RB,,7594
-12,Jaylen Warren,PIT,RB,,8228
-13,Bhayshul Tuten,JAC,RB,,12490
-14,Ashton Jeanty,LV,RB,,12527
-15,Chase Brown,CIN,RB,,9224
-16,Bucky Irving,TB,RB,,11584
-17,Saquon Barkley,PHI,RB,,4866
-18,Jeremiyah Love,ARI,RB,,13287
-19,Breece Hall,NYJ,RB,,8155
-20,Quinshon Judkins,CLE,RB,,12512
-21,Cam Skattebo,NYG,RB,,12481
-22,Rhamondre Stevenson,NE,RB,,7611
-23,Aaron Jones Sr.,MIN,RB,,4199
-24,Ollie Gordon II,MIA,RB,,12495
-25,Omarion Hampton,LAC,RB,,12507
-26,Jacory Croskey-Merritt,WAS,RB,,12533
-27,Blake Corum,LAR,RB,,11586
-28,Kyle Monangai,CHI,RB,,12534
-29,Woody Marks,HOU,RB,,12474
-30,Tony Pollard,TEN,RB,,5967
-31,Travis Etienne Jr.,NO,RB,,7543
-32,TreVeyon Henderson,NE,RB,,12529
-33,David Montgomery,HOU,RB,,5892
-34,Jordan Mason,MIN,RB,,8408
-35,J.K. Dobbins,DEN,RB,,6806
-36,Braelon Allen,NYJ,RB,,11576
-37,RJ Harvey,DEN,RB,,12489
-38,Emanuel Wilson,SEA,RB,,11435
-39,MarShawn Lloyd,GB,RB,,11581
-40,Brian Robinson Jr.,ATL,RB,,8154
-41,Josh Jacobs,GB,RB,,5850
+2,Christian McCaffrey,SF,RB,,4034
+3,James Cook III,BUF,RB,,8138
+4,Kenneth Walker III,KC,RB,,8151
+5,Chuba Hubbard,CAR,RB,,7594
+6,Bijan Robinson,ATL,RB,,9509
+7,Blake Corum,LAR,RB,,11586
+8,Tony Pollard,TEN,RB,,5967
+9,Jonathan Taylor,IND,RB,,6813
+10,Bhayshul Tuten,JAC,RB,,12490
+11,Javonte Williams,DAL,RB,,7588
+12,Ashton Jeanty,LV,RB,,12527
+13,Zach Charbonnet,SEA,RB,,9753
+14,Josh Jacobs,GB,RB,,5850
+15,Jonah Coleman,DEN,RB,,13345
+16,D'Andre Swift,CHI,RB,,6790
+17,Jaylen Warren,PIT,RB,,8228
+18,Omarion Hampton,LAC,RB,,12507
+19,Chase Brown,CIN,RB,,9224
+20,Derrick Henry,BAL,RB,,3198
+21,Rhamondre Stevenson,NE,RB,,7611
+22,Cam Skattebo,NYG,RB,,12481
+23,Braelon Allen,NYJ,RB,,11576
+24,Kyle Monangai,CHI,RB,,12534
+25,Jacory Croskey-Merritt,WAS,RB,,12533
+26,Travis Etienne Jr.,NO,RB,,7543
+27,Breece Hall,NYJ,RB,,8155
+28,Ollie Gordon II,MIA,RB,,12495
+29,RJ Harvey,DEN,RB,,12489
+30,Quinshon Judkins,CLE,RB,,12512
+31,Sean Tucker,TB,RB,,9506
+32,Jordan Mason,MIN,RB,,8408
+33,Woody Marks,HOU,RB,,12474
+34,Samaje Perine,CIN,RB,,4147
+35,Emanuel Wilson,SEA,RB,,11435
+36,Jeremiyah Love,ARI,RB,,13287
+37,Tyler Allgeier,ARI,RB,,8132
+38,Kyren Williams,LAR,RB,,8150
+39,Aaron Jones Sr.,MIN,RB,,4199
+40,Emmett Johnson,KC,RB,,13337
+41,Dylan Sampson,CLE,RB,,12469
 42,Rico Dowdle,PIT,RB,,7021
-43,Emmett Johnson,KC,RB,,13337
-44,Alvin Kamara,NO,RB,,4035
-45,Jadarian Price,SEA,RB,,13286
-46,Zach Charbonnet,SEA,RB,,9753
-47,Tyler Allgeier,ARI,RB,,8132
-48,Mike Washington Jr.,LV,RB,,13305
-49,Keaton Mitchell,LAC,RB,,9511
-50,Kaelon Black,SF,RB,,13414
-51,Jonah Coleman,DEN,RB,,13345
-52,Chris Rodriguez Jr.,JAC,RB,,10219
-53,Rachaad White,WAS,RB,,8136
-54,Kenny Gainwell,TB,RB,,7567
-55,Kimani Vidal,LAC,RB,,11647
-56,Jaylen Wright,MIA,RB,,11643
-57,Kendre Miller,NO,RB,,9757
-58,Samaje Perine,CIN,RB,,4147
-59,Jonathon Brooks,CAR,RB,,11583
-60,Tyjae Spears,TEN,RB,,9508
-61,Najee Harris,NYG,RB,,7528
-62,Kaleb Johnson,GB,RB,,12504
-63,Ray Davis,BUF,RB,,11575
-64,Sean Tucker,TB,RB,,9506
-65,Tank Bigsby,PHI,RB,,9225
-66,Austin Ekeler,WAS,RB,,4663
-67,Seth McGowan,IND,RB,,13424
-68,George Holani,SEA,RB,,12048
-69,Dameon Pierce,PHI,RB,,8129
-70,Nicholas Singleton,TEN,RB,,13288
-71,Dylan Sampson,CLE,RB,,12469
-72,Kaytron Allen,MIA,RB,,13405
-73,Justice Hill,BAL,RB,,5995
-74,Tyrone Tracy Jr.,NYG,RB,,11655
-75,Raheim Sanders,CLE,RB,,12472
-76,Ty Johnson,BUF,RB,,6039
-77,Roschon Johnson,CHI,RB,,10235
-78,Demond Claiborne,MIN,RB,,13347
-79,Chris Brooks,GB,RB,,11370
-80,Isaiah Davis,NYJ,RB,,11571
-81,Will Shipley,PHI,RB,,11577
-82,Devin Singletary,NYG,RB,,6130
-83,Sione Vaki,DET,RB,,11729
-84,Emari Demercado,DAL,RB,,11199
-85,Jordan James,SF,RB,,12467
-86,Jaydon Blue,PHI,RB,,12457
-87,DJ Giddens,IND,RB,,12471
-88,Jarquez Hunter,NO,RB,,11569
-89,Jaleel McLaughlin,CLE,RB,,11439
-90,Adam Randall,BAL,RB,,13302
-91,James Conner,ARI,RB,,4137
-92,Trevor Etienne,CAR,RB,,12531
-93,CJ Donaldson,NO,RB,,13277
-94,Corey Kiner,NE,RB,,12491
-95,Tyler Goodson,DAL,RB,,8207
-96,LeQuint Allen Jr.,JAC,RB,,12544
-97,Isiah Pacheco,DET,RB,,8205
-98,Devin Neal,WAS,RB,,12476
-99,Audric Estime,CLE,RB,,11579
-100,Jawhar Jordan,HOU,RB,,11588
-101,Jacob Saylors,DET,RB,,11237
+43,Kaelon Black,SF,RB,,13414
+44,J.K. Dobbins,JAC,RB,,6806
+45,Justice Hill,BAL,RB,,5995
+46,Tank Bigsby,PHI,RB,,9225
+47,Jonathon Brooks,CAR,RB,,11583
+48,Audric Estime,NO,RB,,11579
+49,Mike Washington Jr.,LV,RB,,13305
+50,Tyrone Tracy Jr.,NYG,RB,,11655
+51,Jaylen Wright,MIA,RB,,11643
+52,Austin Ekeler,WAS,RB,,4663
+53,Sione Vaki,DET,RB,,11729
+54,Seth McGowan,IND,RB,,13424
+55,Brian Robinson Jr.,ATL,RB,,8154
+56,Raheim Sanders,CLE,RB,,12472
+57,Kaytron Allen,MIA,RB,,13405
+58,TreVeyon Henderson,NE,RB,,12529
+59,Chris Rodriguez Jr.,JAC,RB,,10219
+60,Will Shipley,PHI,RB,,11577
+61,Alvin Kamara,NO,RB,,4035
+62,Rachaad White,WAS,RB,,8136
+63,Kaleb Johnson,GB,RB,,12504
+64,Ray Davis,BUF,RB,,11575
+65,Bam Knight,ARI,RB,,8122
+66,Ty Johnson,BUF,RB,,6039
+67,Bucky Irving,TB,RB,,11584
+68,Kenny Gainwell,TB,RB,,7567
+69,Corey Kiner,NE,RB,,12491
+70,Keaton Mitchell,LAC,RB,,9511
+71,Jawhar Jordan,HOU,RB,,11588
+72,Devin Singletary,NYG,RB,,6130
+73,Isiah Pacheco,DET,RB,,8205
+74,MarShawn Lloyd,GB,RB,,11581
+75,Kimani Vidal,LAC,RB,,11647
+76,Trevor Etienne,CAR,RB,,12531
+77,Salvon Ahmed,CHI,RB,,6918
+78,DJ Giddens,IND,RB,,12471
+79,Nicholas Singleton,TEN,RB,,13288
+80,Roschon Johnson,CHI,RB,,10235
+81,Ameer Abdullah,JAC,RB,,2359
+82,Jordan James,SF,RB,,12467
+83,Isaiah Davis,NYJ,RB,,11571
+84,Adam Randall,BAL,RB,,13302
+85,Emari Demercado,HOU,RB,,11199
+86,Chris Brooks,GB,RB,,11370
+87,LeQuint Allen Jr.,JAC,RB,,12544
+88,Elijah Mitchell,FA,RB,,7561
+89,Tyjae Spears,TEN,RB,,9508
+90,CJ Donaldson,NO,RB,,13277
+91,Kendre Miller,DAL,RB,,9757
+92,Michael Carter,TEN,RB,,7607
+93,Demond Claiborne,MIN,RB,,13347
+94,Jaleel McLaughlin,LAC,RB,,11439
+95,Eli Heidenreich,PIT,RB,,13423
+96,Tyler Goodson,DAL,RB,,8207
+97,Pierre Strong Jr.,PIT,RB,,8116
+98,Jaydon Blue,NO,RB,,12457
+99,Israel Abanikanda,DAL,RB,,9227
+100,Roman Hemby,LV,RB,,13416
+101,James Conner,ARI,RB,,4137
 102,Brashard Smith,KC,RB,,12455
-103,Roman Hemby,LV,RB,,13416
-104,Pierre Strong Jr.,GB,RB,,8116
-105,Trey Benson,ARI,RB,,11589
-106,Kareem Hunt,FA,RB,,4098
-107,Dylan Laube,LV,RB,,11574
-108,Tahj Brooks,CIN,RB,,12543
-109,Eli Heidenreich,PIT,RB,,13423
-110,J'Mari Taylor,JAC,RB,,13348
-111,Bam Knight,ARI,RB,,8122
-112,Phil Mafah,NYG,RB,,12738
+103,Tahj Brooks,CIN,RB,,12543
+104,Jarquez Hunter,FA,RB,,11569
+105,Kareem Hunt,FA,RB,,4098
+106,Phil Mafah,NYG,RB,,12738
+107,Devin Neal,WAS,RB,,12476
+108,J'Mari Taylor,JAC,RB,,13348
