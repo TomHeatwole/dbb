@@ -1,0 +1,1388 @@
+/**
+ * Party-game rooms for /games (Herd).
+ * Combined onto /api/auth via ?games=1 so Hobby stays under the function cap.
+ *
+ * GET  /api/games?code=ABCD&token=...&afterMoo=0
+ * POST /api/games { action: 'create'|'join'|'leave'|'start'|'answer'|'moo'|'again'
+ *   |'skip'|'veto'|'vetoResolve'|'dispute'|'override'|'resume'|'cancel'|'editScores'|'editRound'|'setOptions', ... }
+ */
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { getSql } from './db.mjs';
+import { judgeAnswers } from './herdJudge.mjs';
+import {
+  applyScores,
+  findWinner,
+  replayHistory,
+  revealDurationMs,
+  scoreRound,
+  WIN_SCORE,
+} from './herdScore.mjs';
+
+const TARGET_SCORE_MIN = 3;
+const TARGET_SCORE_MAX = 20;
+
+const GAMES = {
+  herd: { id: 'herd', hostIsPlayer: true },
+};
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const CODE_LEN = 4;
+const MAX_PLAYERS = 8;
+const MIN_PLAYERS = 3;
+const ANSWER_MAX = 40;
+
+const PROMPTS = JSON.parse(
+  fs.readFileSync(new URL('./herd-prompts.json', import.meta.url), 'utf8'),
+);
+
+let schemaReady = false;
+
+function json(res, status, body) {
+  res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+  return res.status(status).json(body);
+}
+
+function randomCode() {
+  let out = '';
+  const bytes = crypto.randomBytes(CODE_LEN);
+  for (let i = 0; i < CODE_LEN; i += 1) {
+    out += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+  }
+  return out;
+}
+
+function randomToken() {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+function normalizeCode(value) {
+  return String(value || '')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '')
+    .slice(0, CODE_LEN);
+}
+
+function normalizeName(value) {
+  return String(value || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 16);
+}
+
+function normalizeAnswer(value) {
+  return String(value || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, ANSWER_MAX);
+}
+
+function readBody(req) {
+  if (req.body && typeof req.body === 'object') return req.body;
+  if (typeof req.body === 'string' && req.body.trim()) {
+    try {
+      return JSON.parse(req.body);
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function readQuery(req) {
+  const q = { ...(req.query || {}) };
+  try {
+    const url = new URL(req.url || '', 'http://localhost');
+    for (const [key, value] of url.searchParams.entries()) {
+      if (q[key] == null) q[key] = value;
+    }
+  } catch {
+    // ignore malformed URLs
+  }
+  return q;
+}
+
+function normalizeGameState(game) {
+  if (!game || typeof game !== 'object') return game;
+  if (game.pinkCowId != null && game.madCowId == null) game.madCowId = game.pinkCowId;
+  if (game.reveal?.pinkCowId != null && game.reveal.madCowId == null) {
+    game.reveal.madCowId = game.reveal.pinkCowId;
+  }
+  if (game.reveal?.newPinkCow != null && game.reveal.newMadCow == null) {
+    game.reveal.newMadCow = game.reveal.newPinkCow;
+  }
+  if (game.pendingReveal?.roundPinkCowId != null && game.pendingReveal.roundMadCowId == null) {
+    game.pendingReveal.roundMadCowId = game.pendingReveal.roundPinkCowId;
+  }
+  return game;
+}
+
+function parseState(room) {
+  const raw = room?.game_state;
+  if (!raw) return null;
+  if (typeof raw === 'object') return normalizeGameState(raw);
+  try {
+    return normalizeGameState(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function clampTargetScore(value) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return WIN_SCORE;
+  return Math.min(TARGET_SCORE_MAX, Math.max(TARGET_SCORE_MIN, n));
+}
+
+function roomTargetScore(room) {
+  const game = parseState(room);
+  if (game?.options?.targetScore != null) return clampTargetScore(game.options.targetScore);
+  return WIN_SCORE;
+}
+
+function targetScoreFromGame(game, room) {
+  if (game?.options?.targetScore != null) return clampTargetScore(game.options.targetScore);
+  return roomTargetScore(room);
+}
+
+async function ensureSchema(sql) {
+  if (schemaReady) return;
+  await sql`
+    CREATE TABLE IF NOT EXISTS party_rooms (
+      code        TEXT PRIMARY KEY,
+      game_id     TEXT NOT NULL,
+      host_token  TEXT NOT NULL,
+      status      TEXT NOT NULL DEFAULT 'lobby',
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `;
+  await sql`ALTER TABLE party_rooms ADD COLUMN IF NOT EXISTS game_state JSONB`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS party_players (
+      id           TEXT PRIMARY KEY,
+      room_code    TEXT NOT NULL REFERENCES party_rooms(code) ON DELETE CASCADE,
+      name         TEXT NOT NULL,
+      player_token TEXT NOT NULL,
+      joined_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+      last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `;
+  await sql`ALTER TABLE party_players ADD COLUMN IF NOT EXISTS score INTEGER NOT NULL DEFAULT 0`;
+  await sql`ALTER TABLE party_players ADD COLUMN IF NOT EXISTS is_pink BOOLEAN NOT NULL DEFAULT false`;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_party_players_room
+      ON party_players (room_code, joined_at)
+  `;
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_party_players_room_name
+      ON party_players (room_code, lower(name))
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS party_answers (
+      room_code    TEXT NOT NULL REFERENCES party_rooms(code) ON DELETE CASCADE,
+      round_n      INTEGER NOT NULL,
+      player_id    TEXT NOT NULL,
+      answer       TEXT NOT NULL,
+      submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (room_code, round_n, player_id)
+    )
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS party_moos (
+      id               BIGSERIAL PRIMARY KEY,
+      room_code        TEXT NOT NULL REFERENCES party_rooms(code) ON DELETE CASCADE,
+      target_player_id TEXT NOT NULL,
+      from_player_id   TEXT NOT NULL,
+      created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_party_moos_room
+      ON party_moos (room_code, id)
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS party_banned_prompts (
+      prompt_idx  INTEGER PRIMARY KEY,
+      prompt      TEXT NOT NULL,
+      banned_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `;
+  schemaReady = true;
+}
+
+async function prune(sql) {
+  await sql`
+    DELETE FROM party_players
+    WHERE last_seen_at < now() - interval '90 seconds'
+      AND room_code IN (SELECT code FROM party_rooms WHERE status = 'lobby')
+  `;
+  await sql`
+    DELETE FROM party_rooms
+    WHERE created_at < now() - interval '6 hours'
+  `;
+}
+
+async function loadRoom(sql, code) {
+  const rooms = await sql`
+    SELECT code, game_id, host_token, status, game_state, created_at, updated_at
+    FROM party_rooms
+    WHERE code = ${code}
+    LIMIT 1
+  `;
+  return rooms[0] || null;
+}
+
+async function loadPlayers(sql, code) {
+  return sql`
+    SELECT id, name, joined_at, score, is_pink, last_seen_at
+    FROM party_players
+    WHERE room_code = ${code}
+    ORDER BY joined_at ASC
+  `;
+}
+
+async function loadAnswers(sql, code, roundN) {
+  return sql`
+    SELECT player_id, answer, submitted_at
+    FROM party_answers
+    WHERE room_code = ${code} AND round_n = ${roundN}
+  `;
+}
+
+async function saveRoomState(sql, code, status, gameState) {
+  await sql`
+    UPDATE party_rooms
+    SET status = ${status},
+        game_state = ${JSON.stringify(gameState)}::jsonb,
+        updated_at = now()
+    WHERE code = ${code}
+  `;
+}
+
+async function loadBanned(sql) {
+  const rows = await sql`SELECT prompt_idx, prompt FROM party_banned_prompts`;
+  const idx = new Set();
+  const text = new Set();
+  for (const row of rows) {
+    const stored = String(row.prompt || '').trim();
+    if (stored) text.add(stored.toLowerCase());
+    const promptIdx = Number(row.prompt_idx);
+    if (
+      Number.isInteger(promptIdx)
+      && PROMPTS[promptIdx]
+      && stored
+      && PROMPTS[promptIdx].toLowerCase() === stored.toLowerCase()
+    ) {
+      idx.add(promptIdx);
+    }
+  }
+  return { idx, text };
+}
+
+function pickPrompt(used, banned) {
+  const bannedIdx = banned?.idx instanceof Set ? banned.idx : new Set(banned || []);
+  const bannedText = banned?.text instanceof Set ? banned.text : new Set();
+  const taken = new Set([...(used || []), ...bannedIdx]);
+  const blocked = (idx) => taken.has(idx) || bannedText.has(String(PROMPTS[idx] || '').toLowerCase());
+  for (let i = 0; i < 80; i += 1) {
+    const idx = crypto.randomInt(0, PROMPTS.length);
+    if (!blocked(idx)) return { idx, prompt: PROMPTS[idx] };
+  }
+  for (let idx = 0; idx < PROMPTS.length; idx += 1) {
+    if (!blocked(idx)) return { idx, prompt: PROMPTS[idx] };
+  }
+  const idx = crypto.randomInt(0, PROMPTS.length);
+  return { idx, prompt: PROMPTS[idx] };
+}
+
+function publicHistory(history) {
+  return (history || []).map((round) => ({
+    round: round.round,
+    prompt: round.prompt,
+    skipped: Boolean(round.skipped),
+    answers: round.answers || {},
+    groups: round.groups || [],
+    scorers: round.scorers || [],
+    madCowId: round.madCowId || null,
+    scores: round.scores || {},
+  }));
+}
+
+function upsertHistory(history, entry) {
+  const list = [...(history || [])];
+  if (entry.skipped) {
+    list.push(entry);
+    return list;
+  }
+  const idx = list.findIndex((round) => !round.skipped && round.round === entry.round);
+  if (idx >= 0) list[idx] = entry;
+  else list.push(entry);
+  return list;
+}
+
+function publicPlayers(players, extras = {}) {
+  const answered = extras.answeredIds || new Set();
+  const reveal = extras.reveal;
+  const judgingAnswers = extras.judgingAnswers;
+  const hostPlayerId = extras.hostPlayerId || null;
+  return players.map((p) => ({
+    id: p.id,
+    name: p.name,
+    score: Number(p.score || 0),
+    madCow: Boolean(p.is_pink),
+    isHost: Boolean(hostPlayerId && p.id === hostPlayerId),
+    answered: answered.has(p.id),
+    answer: reveal
+      ? (reveal.answers?.[p.id] || '')
+      : judgingAnswers
+        ? (judgingAnswers[p.id] || '')
+        : undefined,
+  }));
+}
+
+function publicRoom(room, players, extras = {}) {
+  const game = parseState(room);
+  const phase = room.status === 'lobby' ? 'lobby' : (game?.phase || room.status);
+  const payload = {
+    code: room.code,
+    gameId: room.game_id,
+    status: room.status,
+    phase,
+    players: publicPlayers(players, {
+      answeredIds: extras.answeredIds,
+      hostPlayerId: extras.hostPlayerId || null,
+      reveal: phase === 'reveal' || phase === 'finished' ? game?.reveal : null,
+      judgingAnswers: phase === 'judging' ? extras.judgingAnswers : null,
+    }),
+    promptCount: PROMPTS.length,
+    history: publicHistory(game?.history),
+    disputed: Boolean(game?.disputed),
+    holdReveal: Boolean(game?.holdReveal),
+    disputedBy: game?.disputedBy || null,
+    targetScore: targetScoreFromGame(game, room),
+    ...extras.public,
+  };
+
+  if (game && room.status !== 'lobby') {
+    payload.round = game.round;
+    payload.prompt = game.prompt;
+    payload.madCowId = game.madCowId || null;
+    payload.winnerId = game.winnerId || null;
+    payload.revealStartedAt = game.revealStartedAt || null;
+    payload.revealMs = game.revealMs || null;
+    payload.serverNow = Date.now();
+    if (phase === 'reveal' || phase === 'finished') {
+      payload.reveal = game.reveal || null;
+    }
+  }
+
+  return payload;
+}
+
+async function answeredIdsFor(sql, room) {
+  const game = parseState(room);
+  if (!game?.round) return new Set();
+  const rows = await loadAnswers(sql, room.code, game.round);
+  return new Set(rows.map((row) => row.player_id));
+}
+
+async function identify(sql, room, token) {
+  if (!token) return { role: 'guest', you: null, player: null };
+  if (token === room.host_token) {
+    const hostPlayers = await sql`
+      SELECT id, name, score, is_pink
+      FROM party_players
+      WHERE room_code = ${room.code} AND player_token = ${token}
+      LIMIT 1
+    `;
+    const you = hostPlayers[0]
+      ? { id: hostPlayers[0].id, name: hostPlayers[0].name }
+      : null;
+    return { role: 'host', you, player: hostPlayers[0] || null };
+  }
+  const rows = await sql`
+    SELECT id, name, score, is_pink
+    FROM party_players
+    WHERE room_code = ${room.code} AND player_token = ${token}
+    LIMIT 1
+  `;
+  if (!rows[0]) return { role: 'guest', you: null, player: null };
+  return {
+    role: 'player',
+    you: { id: rows[0].id, name: rows[0].name },
+    player: rows[0],
+  };
+}
+
+async function heartbeat(sql, playerId) {
+  if (!playerId) return;
+  await sql`
+    UPDATE party_players
+    SET last_seen_at = now()
+    WHERE id = ${playerId}
+  `;
+}
+
+async function startRound(sql, room, players, prevState) {
+  const used = [...(prevState?.usedPrompts || [])];
+  const banned = await loadBanned(sql);
+  const picked = pickPrompt(used, banned);
+  used.push(picked.idx);
+  const options = prevState?.options || { targetScore: roomTargetScore(room) };
+  const gameState = {
+    round: (prevState?.round || 0) + 1,
+    prompt: picked.prompt,
+    promptIdx: picked.idx,
+    usedPrompts: used,
+    history: prevState?.history || [],
+    phase: 'answering',
+    madCowId: prevState?.madCowId || null,
+    winnerId: null,
+    reveal: null,
+    revealStartedAt: null,
+    revealMs: revealDurationMs(players.length),
+    disputed: false,
+    holdReveal: false,
+    disputedBy: null,
+    vetoIds: [],
+    options: { targetScore: clampTargetScore(options.targetScore) },
+  };
+  await saveRoomState(sql, room.code, 'answering', gameState);
+  return gameState;
+}
+
+async function claimStatus(sql, code, fromStatus, toStatus) {
+  const claimed = await sql`
+    UPDATE party_rooms
+    SET status = ${toStatus},
+        updated_at = now()
+    WHERE code = ${code} AND status = ${fromStatus}
+    RETURNING code
+  `;
+  return claimed.length > 0;
+}
+
+async function finishRevealIfDue(sql, room, players) {
+  const game = parseState(room);
+  if (!game || room.status !== 'reveal' || game.phase !== 'reveal' || !game.revealStartedAt) {
+    return room;
+  }
+  if (game.holdReveal || game.disputed) return room;
+  const started = Date.parse(game.revealStartedAt);
+  const wait = Number(game.revealMs || revealDurationMs(players.length));
+  if (!Number.isFinite(started) || Date.now() < started + wait) return room;
+
+  if (game.winnerId) {
+    if (!(await claimStatus(sql, room.code, 'reveal', 'finished'))) {
+      return loadRoom(sql, room.code);
+    }
+    const next = { ...game, phase: 'finished' };
+    await saveRoomState(sql, room.code, 'finished', next);
+    return loadRoom(sql, room.code);
+  }
+
+  if (!(await claimStatus(sql, room.code, 'reveal', 'answering'))) {
+    return loadRoom(sql, room.code);
+  }
+  await startRound(sql, room, players, game);
+  return loadRoom(sql, room.code);
+}
+
+async function replaceStalePrompt(sql, room) {
+  const game = parseState(room);
+  if (!game || (game.phase !== 'answering' && game.phase !== 'judging')) return room;
+  if (PROMPTS.includes(game.prompt)) return room;
+
+  const used = [...(game.usedPrompts || [])];
+  const banned = await loadBanned(sql);
+  const picked = pickPrompt(used, banned);
+  used.push(picked.idx);
+
+  await sql`DELETE FROM party_answers WHERE room_code = ${room.code} AND round_n = ${game.round}`;
+  await sql`DELETE FROM party_moos WHERE room_code = ${room.code}`;
+  await saveRoomState(sql, room.code, 'answering', {
+    ...game,
+    prompt: picked.prompt,
+    promptIdx: picked.idx,
+    usedPrompts: used,
+    phase: 'answering',
+    reveal: null,
+    revealStartedAt: null,
+    disputed: false,
+    holdReveal: false,
+    disputedBy: null,
+  });
+  return loadRoom(sql, room.code);
+}
+
+async function judgeIfReady(sql, room, players) {
+  const game = parseState(room);
+  if (!game || (game.phase !== 'answering' && game.phase !== 'judging')) return room;
+
+  const answers = await loadAnswers(sql, room.code, game.round);
+  if (answers.length < players.length) return room;
+
+  if (game.phase === 'answering') {
+    const claimed = await sql`
+      UPDATE party_rooms
+      SET status = 'judging',
+          updated_at = now()
+      WHERE code = ${room.code} AND status = 'answering'
+      RETURNING code
+    `;
+    if (!claimed.length) return loadRoom(sql, room.code);
+    await saveRoomState(sql, room.code, 'judging', { ...game, phase: 'judging' });
+  } else if (game.phase === 'judging') {
+    const claimed = await sql`
+      UPDATE party_rooms
+      SET updated_at = now()
+      WHERE code = ${room.code}
+        AND status = 'judging'
+        AND updated_at < now() - interval '20 seconds'
+      RETURNING code
+    `;
+    if (!claimed.length) return room;
+  }
+
+  const answerRows = players.map((player) => {
+    const found = answers.find((row) => row.player_id === player.id);
+    return { playerId: player.id, answer: found?.answer || '' };
+  });
+
+  const alreadyScored = game.scoredRound === game.round && game.pendingReveal;
+  const judged = alreadyScored
+    ? { groups: game.pendingReveal.groupIds, judgedBy: game.pendingReveal.judgedBy }
+    : await judgeAnswers(game.prompt, answerRows);
+  const latestRoom = await loadRoom(sql, room.code);
+  const latestGame = parseState(latestRoom);
+  if (!latestGame || latestGame.round !== game.round || latestGame.prompt !== game.prompt) {
+    return latestRoom || room;
+  }
+  const scored = alreadyScored
+    ? {
+        groups: game.pendingReveal.groupIds,
+        scorers: game.pendingReveal.scorers,
+        madCowId: game.pendingReveal.roundMadCowId,
+      }
+    : scoreRound(players.map((p) => p.id), judged.groups);
+  const nextPlayers = alreadyScored
+    ? players.map((p) => ({
+        id: p.id,
+        score: Number(game.pendingReveal.scores?.[p.id] ?? p.score ?? 0),
+      }))
+    : applyScores(
+        players.map((p) => ({ id: p.id, score: Number(p.score || 0) })),
+        scored.scorers,
+      );
+
+  if (!alreadyScored) {
+    await saveRoomState(sql, room.code, 'judging', {
+      ...game,
+      phase: 'judging',
+      scoredRound: game.round,
+      pendingReveal: {
+        groupIds: scored.groups,
+        scorers: scored.scorers,
+        roundMadCowId: scored.madCowId,
+        judgedBy: judged.judgedBy,
+        scores: Object.fromEntries(nextPlayers.map((p) => [p.id, p.score])),
+      },
+    });
+  }
+
+  for (const player of nextPlayers) {
+    await sql`
+      UPDATE party_players
+      SET score = ${player.score}
+      WHERE id = ${player.id}
+    `;
+  }
+
+  let madCowId = game.madCowId || null;
+  if (scored.madCowId) madCowId = scored.madCowId;
+
+  await sql`
+    UPDATE party_players
+    SET is_pink = (id = ${madCowId})
+    WHERE room_code = ${room.code}
+  `;
+
+  const winner = findWinner(nextPlayers, madCowId, targetScoreFromGame(game, room));
+  const answersById = Object.fromEntries(answerRows.map((row) => [row.playerId, row.answer]));
+  const reveal = {
+    prompt: game.prompt,
+    judgedBy: judged.judgedBy,
+    groups: scored.groups.map((memberIds) => ({
+      memberIds,
+      answers: memberIds.map((id) => answersById[id]),
+      scored: scored.scorers.includes(memberIds[0]),
+    })),
+    scorers: scored.scorers,
+    madCowId,
+    newMadCow: Boolean(scored.madCowId),
+    answers: answersById,
+    scores: Object.fromEntries(nextPlayers.map((p) => [p.id, p.score])),
+    winnerId: winner?.id || null,
+  };
+
+  const history = upsertHistory(game.history, {
+    round: game.round,
+    prompt: game.prompt,
+    promptIdx: game.promptIdx,
+    skipped: false,
+    answers: answersById,
+    groups: reveal.groups,
+    scorers: scored.scorers,
+    roundMadCowId: scored.madCowId,
+    madCowId,
+    scores: reveal.scores,
+  });
+
+  const nextState = {
+    round: game.round,
+    prompt: game.prompt,
+    promptIdx: game.promptIdx,
+    usedPrompts: game.usedPrompts || [],
+    history,
+    phase: 'reveal',
+    madCowId,
+    winnerId: winner?.id || null,
+    reveal,
+    revealStartedAt: new Date().toISOString(),
+    revealMs: revealDurationMs(players.length),
+    disputed: false,
+    holdReveal: false,
+    disputedBy: null,
+  };
+  await saveRoomState(sql, room.code, 'reveal', nextState);
+  return loadRoom(sql, room.code);
+}
+
+async function snapshot(sql, room, token, afterMoo) {
+  let current = room;
+  current = await replaceStalePrompt(sql, current);
+  let players = await loadPlayers(sql, current.code);
+  current = await judgeIfReady(sql, current, players);
+  players = await loadPlayers(sql, current.code);
+  current = await finishRevealIfDue(sql, current, players);
+  players = await loadPlayers(sql, current.code);
+
+  const ident = await identify(sql, current, token);
+  await heartbeat(sql, ident.player?.id);
+  if (ident.role === 'host') {
+    await sql`UPDATE party_rooms SET updated_at = now() WHERE code = ${current.code}`;
+  }
+
+  const answeredIds = await answeredIdsFor(sql, current);
+  const game = parseState(current);
+  const phase = current.status === 'lobby' ? 'lobby' : (game?.phase || current.status);
+  let judgingAnswers = null;
+  if (phase === 'judging' && game?.round) {
+    const rows = await loadAnswers(sql, current.code, game.round);
+    judgingAnswers = Object.fromEntries(rows.map((row) => [row.player_id, row.answer]));
+  }
+  const moos = ident.player
+    ? await sql`
+        SELECT id, from_player_id, created_at
+        FROM party_moos
+        WHERE room_code = ${current.code}
+          AND target_player_id = ${ident.player.id}
+          AND id > ${Number(afterMoo) || 0}
+        ORDER BY id ASC
+        LIMIT 20
+      `
+    : [];
+
+  const hostRows = await sql`
+    SELECT id FROM party_players
+    WHERE room_code = ${current.code} AND player_token = ${current.host_token}
+    LIMIT 1
+  `;
+  const hostPlayerId = hostRows[0]?.id || null;
+  const vetoIds = game?.phase === 'answering' && Array.isArray(game.vetoIds) ? game.vetoIds : [];
+  const vetoed = game?.phase === 'answering'
+    && Boolean(ident.player && vetoIds.includes(ident.player.id));
+
+  return {
+    room: publicRoom(current, players, {
+      answeredIds,
+      judgingAnswers,
+      hostPlayerId,
+      public: {
+        role: ident.role,
+        you: ident.you,
+        vetoed,
+        vetoCount: ident.role === 'host' ? vetoIds.length : 0,
+        moos: moos.map((row) => ({ id: Number(row.id), fromPlayerId: row.from_player_id })),
+      },
+    }),
+  };
+}
+
+async function handleCreate(req, res, sql) {
+  const body = readBody(req);
+  const gameId = String(body.gameId || 'herd');
+  const game = GAMES[gameId];
+  if (!game) return json(res, 400, { error: 'Unknown game' });
+
+  const hostName = normalizeName(body.name);
+  if (game.hostIsPlayer && hostName.length < 1) {
+    return json(res, 400, { error: 'Pick a name' });
+  }
+
+  await prune(sql);
+
+  let code = '';
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const candidate = randomCode();
+    const existing = await loadRoom(sql, candidate);
+    if (!existing) {
+      code = candidate;
+      break;
+    }
+  }
+  if (!code) return json(res, 503, { error: 'Could not open a room. Try again.' });
+
+  const hostToken = randomToken();
+  await sql`
+    INSERT INTO party_rooms (code, game_id, host_token, status)
+    VALUES (${code}, ${gameId}, ${hostToken}, 'lobby')
+  `;
+
+  if (game.hostIsPlayer) {
+    const id = crypto.randomUUID();
+    await sql`
+      INSERT INTO party_players (id, room_code, name, player_token)
+      VALUES (${id}, ${code}, ${hostName}, ${hostToken})
+    `;
+  }
+
+  const targetScore = clampTargetScore(body.targetScore);
+  await saveRoomState(sql, code, 'lobby', { options: { targetScore } });
+
+  const room = await loadRoom(sql, code);
+  const snap = await snapshot(sql, room, hostToken, 0);
+  return json(res, 200, { ...snap, hostToken });
+}
+
+async function handleJoin(req, res, sql) {
+  const body = readBody(req);
+  const code = normalizeCode(body.code);
+  const name = normalizeName(body.name);
+  if (code.length !== CODE_LEN) return json(res, 400, { error: 'Enter a 4-letter room code' });
+  if (name.length < 1) return json(res, 400, { error: 'Pick a name' });
+
+  await prune(sql);
+  const room = await loadRoom(sql, code);
+  if (!room) return json(res, 404, { error: 'No room with that code' });
+  if (room.status !== 'lobby') return json(res, 409, { error: 'That game already started' });
+
+  const players = await loadPlayers(sql, code);
+  if (players.length >= MAX_PLAYERS) return json(res, 409, { error: 'This herd is full' });
+
+  const taken = players.some((p) => p.name.toLowerCase() === name.toLowerCase());
+  if (taken) return json(res, 409, { error: 'That name is already in this herd' });
+
+  const id = crypto.randomUUID();
+  const playerToken = randomToken();
+  try {
+    await sql`
+      INSERT INTO party_players (id, room_code, name, player_token)
+      VALUES (${id}, ${code}, ${name}, ${playerToken})
+    `;
+  } catch (e) {
+    const msg = String(e?.message || '');
+    if (/unique|duplicate/i.test(msg)) {
+      return json(res, 409, { error: 'That name is already in this herd' });
+    }
+    throw e;
+  }
+
+  const nextRoom = await loadRoom(sql, code);
+  const snap = await snapshot(sql, nextRoom, playerToken, 0);
+  return json(res, 200, { ...snap, playerToken, playerId: id });
+}
+
+async function handleLeave(req, res, sql) {
+  const body = readBody(req);
+  const code = normalizeCode(body.code);
+  const token = String(body.token || '');
+  if (!code || !token) return json(res, 400, { error: 'Missing room' });
+
+  const room = await loadRoom(sql, code);
+  if (!room) return json(res, 200, { ok: true });
+
+  if (token === room.host_token) {
+    await sql`DELETE FROM party_rooms WHERE code = ${code}`;
+    return json(res, 200, { ok: true });
+  }
+
+  await sql`
+    DELETE FROM party_players
+    WHERE room_code = ${code} AND player_token = ${token}
+  `;
+  return json(res, 200, { ok: true });
+}
+
+async function requireMember(sql, body) {
+  const code = normalizeCode(body.code);
+  const token = String(body.token || '');
+  const room = await loadRoom(sql, code);
+  if (!room) return { error: 'No room with that code', status: 404 };
+  const ident = await identify(sql, room, token);
+  if (ident.role === 'guest') return { error: 'You are not in this herd', status: 403 };
+  return { room, ident, code, token };
+}
+
+async function handleSetOptions(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can change options' });
+  if (gate.room.status !== 'lobby') {
+    return json(res, 409, { error: 'Change options before starting' });
+  }
+
+  const targetScore = clampTargetScore(body.targetScore);
+  await saveRoomState(sql, gate.code, 'lobby', { options: { targetScore } });
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleStart(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can start' });
+  if (gate.room.status !== 'lobby') return json(res, 409, { error: 'Already started' });
+
+  const players = await loadPlayers(sql, gate.code);
+  if (players.length < MIN_PLAYERS) {
+    return json(res, 400, { error: 'Need at least 3 cows to start' });
+  }
+
+  if (!(await claimStatus(sql, gate.code, 'lobby', 'answering'))) {
+    return json(res, 409, { error: 'Already started' });
+  }
+
+  await startRound(sql, gate.room, players, {
+    round: 0,
+    usedPrompts: [],
+    madCowId: null,
+    options: { targetScore: roomTargetScore(gate.room) },
+  });
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleAnswer(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (!gate.ident.player) return json(res, 403, { error: 'Only players can answer' });
+
+  const room = gate.room;
+  const game = parseState(room);
+  if (!game || game.phase !== 'answering') {
+    return json(res, 409, { error: 'Not answering right now' });
+  }
+
+  const answer = normalizeAnswer(body.answer);
+  if (!answer) return json(res, 400, { error: 'Write an answer' });
+
+  await sql`
+    INSERT INTO party_answers (room_code, round_n, player_id, answer)
+    VALUES (${gate.code}, ${game.round}, ${gate.ident.player.id}, ${answer})
+    ON CONFLICT (room_code, round_n, player_id)
+    DO UPDATE SET answer = EXCLUDED.answer, submitted_at = now()
+  `;
+
+  const nextRoom = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, nextRoom, gate.token, Number(body.afterMoo) || 0));
+}
+
+async function handleMoo(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (!gate.ident.player) return json(res, 403, { error: 'Only players can moo' });
+
+  const game = parseState(gate.room);
+  if (!game || game.phase !== 'answering') {
+    return json(res, 409, { error: 'No one to moo at' });
+  }
+
+  const players = await loadPlayers(sql, gate.code);
+  const answered = await answeredIdsFor(sql, gate.room);
+  const waiting = players.filter((p) => !answered.has(p.id));
+  if (waiting.length !== 1) return json(res, 409, { error: 'Wait until one cow is left' });
+  if (waiting[0].id === gate.ident.player.id) {
+    return json(res, 400, { error: 'You cannot moo at yourself' });
+  }
+
+  await sql`
+    INSERT INTO party_moos (room_code, target_player_id, from_player_id)
+    VALUES (${gate.code}, ${waiting[0].id}, ${gate.ident.player.id})
+  `;
+
+  const nextRoom = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, nextRoom, gate.token, Number(body.afterMoo) || 0));
+}
+
+async function resetToLobby(sql, code) {
+  const room = await loadRoom(sql, code);
+  const targetScore = roomTargetScore(room);
+  await sql`
+    UPDATE party_players
+    SET score = 0, is_pink = false
+    WHERE room_code = ${code}
+  `;
+  await sql`DELETE FROM party_answers WHERE room_code = ${code}`;
+  await sql`DELETE FROM party_moos WHERE room_code = ${code}`;
+  await saveRoomState(sql, code, 'lobby', { options: { targetScore } });
+}
+
+async function writeBoard(sql, code, players, scores, madCowId) {
+  for (const player of players) {
+    const score = Math.max(0, Number(scores[player.id] ?? player.score ?? 0) || 0);
+    await sql`
+      UPDATE party_players
+      SET score = ${score},
+          is_pink = ${player.id === madCowId}
+      WHERE id = ${player.id}
+    `;
+  }
+}
+
+function groupsFromBody(body, playerIds) {
+  const raw = Array.isArray(body.groups) ? body.groups : null;
+  if (!raw) return null;
+  const seen = new Set();
+  const groups = [];
+  for (const group of raw) {
+    const members = [...new Set((Array.isArray(group) ? group : group?.memberIds || [])
+      .filter((id) => playerIds.includes(id) && !seen.has(id)))];
+    members.forEach((id) => seen.add(id));
+    if (members.length) groups.push(members);
+  }
+  for (const id of playerIds) {
+    if (!seen.has(id)) groups.push([id]);
+  }
+  return groups;
+}
+
+async function applyRoundGroups(sql, room, game, players, roundN, groups) {
+  const history = [...(game.history || [])];
+  const entry = history.find((round) => round.round === roundN && !round.skipped);
+  if (!entry) return { error: 'That round is not in the books', status: 404 };
+
+  const playerIds = players.map((p) => p.id);
+  const scored = scoreRound(playerIds, groups);
+  const answersById = entry.answers || {};
+  const nextHistory = history.map((round) => {
+    if (round.skipped || round.round !== roundN) return round;
+    return {
+      ...round,
+      groups: scored.groups.map((memberIds) => ({
+        memberIds,
+        answers: memberIds.map((id) => answersById[id] || ''),
+        scored: scored.scorers.includes(memberIds[0]),
+      })),
+      scorers: scored.scorers,
+      roundMadCowId: scored.madCowId,
+    };
+  });
+
+  let madCowId = null;
+  for (const round of nextHistory) {
+    if (round.skipped) continue;
+    if (round.roundMadCowId) madCowId = round.roundMadCowId;
+    round.madCowId = madCowId;
+  }
+
+  const replay = replayHistory(playerIds, nextHistory);
+  const nextPlayers = players.map((p) => ({ id: p.id, score: replay.scores[p.id] || 0 }));
+  await writeBoard(sql, room.code, players, replay.scores, madCowId);
+
+  const winner = findWinner(nextPlayers, madCowId, targetScoreFromGame(game, room));
+  const current = nextHistory.find((round) => round.round === game.round && !round.skipped);
+  if (current) {
+    current.scores = Object.fromEntries(nextPlayers.map((p) => [p.id, p.score]));
+  }
+
+  const nextState = {
+    ...game,
+    history: nextHistory,
+    madCowId,
+    winnerId: winner?.id || null,
+    disputed: false,
+    holdReveal: game.phase === 'reveal' || game.phase === 'finished',
+  };
+
+  if ((game.phase === 'reveal' || game.phase === 'finished') && current && roundN === game.round) {
+    nextState.reveal = {
+      ...(game.reveal || {}),
+      groups: current.groups,
+      scorers: current.scorers,
+      madCowId,
+      newMadCow: Boolean(current.roundMadCowId),
+      scores: current.scores,
+      winnerId: winner?.id || null,
+    };
+    nextState.revealStartedAt = new Date().toISOString();
+    nextState.phase = 'reveal';
+    await saveRoomState(sql, room.code, 'reveal', nextState);
+  } else if (game.phase === 'finished' && !winner) {
+    nextState.phase = 'reveal';
+    nextState.holdReveal = true;
+    await saveRoomState(sql, room.code, 'reveal', nextState);
+  } else {
+    await saveRoomState(sql, room.code, room.status === 'lobby' ? 'lobby' : game.phase, nextState);
+  }
+
+  return { ok: true };
+}
+
+async function handleAgain(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can play again' });
+  if (gate.room.status !== 'finished') {
+    return json(res, 409, { error: 'The stampede is still going' });
+  }
+
+  await resetToLobby(sql, gate.code);
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleCancel(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can cancel' });
+  if (gate.room.status === 'lobby') return json(res, 409, { error: 'Already in the lobby' });
+
+  await resetToLobby(sql, gate.code);
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function skipToNewPrompt(sql, code, game) {
+  if (!game || (game.phase !== 'answering' && game.phase !== 'judging')) {
+    return { error: 'That question is already scored', status: 409 };
+  }
+  if (game.scoredRound === game.round) {
+    return { error: 'That question is already scored', status: 409 };
+  }
+
+  let promptIdx = Number.isInteger(game.promptIdx) ? game.promptIdx : PROMPTS.indexOf(game.prompt);
+  if (promptIdx >= 0) {
+    await sql`
+      INSERT INTO party_banned_prompts (prompt_idx, prompt)
+      VALUES (${promptIdx}, ${game.prompt || PROMPTS[promptIdx] || ''})
+      ON CONFLICT (prompt_idx) DO NOTHING
+    `;
+  }
+
+  const history = upsertHistory(game.history, {
+    round: game.round,
+    prompt: game.prompt,
+    promptIdx: game.promptIdx,
+    skipped: true,
+    answers: {},
+    groups: [],
+    scorers: [],
+    madCowId: game.madCowId || null,
+    scores: {},
+  });
+
+  await sql`DELETE FROM party_answers WHERE room_code = ${code} AND round_n = ${game.round}`;
+  await sql`DELETE FROM party_moos WHERE room_code = ${code}`;
+
+  const used = [...(game.usedPrompts || [])];
+  if (Number.isInteger(game.promptIdx) && !used.includes(game.promptIdx)) used.push(game.promptIdx);
+  const banned = await loadBanned(sql);
+  const picked = pickPrompt(used, banned);
+  used.push(picked.idx);
+
+  const players = await loadPlayers(sql, code);
+  await saveRoomState(sql, code, 'answering', {
+    round: game.round,
+    prompt: picked.prompt,
+    promptIdx: picked.idx,
+    usedPrompts: used,
+    history,
+    phase: 'answering',
+    madCowId: game.madCowId || null,
+    winnerId: null,
+    reveal: null,
+    revealStartedAt: null,
+    revealMs: revealDurationMs(players.length),
+    disputed: false,
+    holdReveal: false,
+    disputedBy: null,
+    vetoIds: [],
+    options: game.options || { targetScore: WIN_SCORE },
+  });
+
+  return { room: await loadRoom(sql, code) };
+}
+
+async function handleSkip(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can skip' });
+
+  const game = parseState(gate.room);
+  const result = await skipToNewPrompt(sql, gate.code, game);
+  if (result.error) return json(res, result.status, { error: result.error });
+
+  return json(res, 200, await snapshot(sql, result.room, gate.token, 0));
+}
+
+async function handleVeto(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role === 'host') return json(res, 403, { error: 'Only non-host players can veto' });
+  if (!gate.ident.player) return json(res, 403, { error: 'Only players can veto' });
+
+  const game = parseState(gate.room);
+  if (!game || game.phase !== 'answering') {
+    return json(res, 409, { error: 'You can only veto during a question' });
+  }
+
+  const vetoIds = [...(game.vetoIds || [])];
+  if (!vetoIds.includes(gate.ident.player.id)) {
+    vetoIds.push(gate.ident.player.id);
+    await saveRoomState(sql, gate.code, 'answering', { ...game, vetoIds });
+  }
+
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, Number(body.afterMoo) || 0));
+}
+
+async function handleVetoResolve(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can decide' });
+
+  const game = parseState(gate.room);
+  if (!game || game.phase !== 'answering') {
+    return json(res, 409, { error: 'Nothing to resolve right now' });
+  }
+
+  const decision = String(body.decision || '').toLowerCase();
+  if (decision === 'keep') {
+    await saveRoomState(sql, gate.code, 'answering', { ...game, vetoIds: [] });
+    const room = await loadRoom(sql, gate.code);
+    return json(res, 200, await snapshot(sql, room, gate.token, 0));
+  }
+  if (decision === 'skip') {
+    const cleared = { ...game, vetoIds: [] };
+    const result = await skipToNewPrompt(sql, gate.code, cleared);
+    if (result.error) return json(res, result.status, { error: result.error });
+    return json(res, 200, await snapshot(sql, result.room, gate.token, 0));
+  }
+  return json(res, 400, { error: 'Choose keep or skip' });
+}
+
+async function handleDispute(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  const game = parseState(gate.room);
+  if (!game || game.phase !== 'reveal') {
+    return json(res, 409, { error: 'Nothing to dispute right now' });
+  }
+
+  await saveRoomState(sql, gate.code, 'reveal', {
+    ...game,
+    disputed: true,
+    holdReveal: true,
+    disputedBy: gate.ident.you?.name || 'A cow',
+  });
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, Number(body.afterMoo) || 0));
+}
+
+async function handleOverride(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can override' });
+
+  const game = parseState(gate.room);
+  if (!game || (game.phase !== 'reveal' && game.phase !== 'finished')) {
+    return json(res, 409, { error: 'No results to override' });
+  }
+
+  const players = await loadPlayers(sql, gate.code);
+  const groups = groupsFromBody(body, players.map((p) => p.id));
+  if (!groups) return json(res, 400, { error: 'Send the corrected groups' });
+
+  const result = await applyRoundGroups(sql, gate.room, game, players, game.round, groups);
+  if (result.error) return json(res, result.status, { error: result.error });
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleResume(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can resume' });
+
+  const game = parseState(gate.room);
+  if (!game || (game.phase !== 'reveal' && gate.room.status !== 'reveal')) {
+    return json(res, 409, { error: 'Nothing to resume' });
+  }
+
+  const winnerId = game.winnerId || game.reveal?.winnerId || null;
+  await saveRoomState(sql, gate.code, 'reveal', {
+    ...game,
+    phase: 'reveal',
+    winnerId,
+    disputed: false,
+    holdReveal: false,
+    disputedBy: null,
+    revealStartedAt: new Date().toISOString(),
+  });
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleEditRound(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can edit scoring' });
+
+  const game = parseState(gate.room);
+  if (!game) return json(res, 409, { error: 'No game to edit' });
+  const roundN = Number(body.round);
+  if (!Number.isInteger(roundN) || roundN < 1) {
+    return json(res, 400, { error: 'Pick a round' });
+  }
+
+  const players = await loadPlayers(sql, gate.code);
+  const groups = groupsFromBody(body, players.map((p) => p.id));
+  if (!groups) return json(res, 400, { error: 'Send the corrected groups' });
+
+  const result = await applyRoundGroups(sql, gate.room, game, players, roundN, groups);
+  if (result.error) return json(res, result.status, { error: result.error });
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleEditScores(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can edit scores' });
+
+  const game = parseState(gate.room);
+  if (!game || gate.room.status === 'lobby') {
+    return json(res, 409, { error: 'No game to edit' });
+  }
+
+  const players = await loadPlayers(sql, gate.code);
+  const incoming = body.scores && typeof body.scores === 'object' ? body.scores : {};
+  const scores = {};
+  for (const player of players) {
+    const raw = incoming[player.id];
+    scores[player.id] = raw == null ? Number(player.score || 0) : Math.max(0, Math.floor(Number(raw) || 0));
+  }
+
+  let madCowId = game.madCowId || null;
+  if (body.madCowId === null || body.madCowId === '') madCowId = null;
+  else if (typeof body.madCowId === 'string' && players.some((p) => p.id === body.madCowId)) {
+    madCowId = body.madCowId;
+  }
+
+  await writeBoard(sql, gate.code, players, scores, madCowId);
+  const nextPlayers = players.map((p) => ({ id: p.id, score: scores[p.id] }));
+  const winner = findWinner(nextPlayers, madCowId, targetScoreFromGame(game, gate.room));
+  const nextState = {
+    ...game,
+    madCowId,
+    winnerId: winner?.id || null,
+  };
+  if (nextState.reveal) {
+    nextState.reveal = {
+      ...nextState.reveal,
+      madCowId,
+      scores,
+      winnerId: winner?.id || null,
+    };
+  }
+
+  let status = gate.room.status;
+  if (game.phase === 'finished' && !winner) {
+    nextState.phase = 'reveal';
+    nextState.holdReveal = true;
+    status = 'reveal';
+  } else if ((game.phase === 'reveal' || game.phase === 'finished') && winner) {
+    nextState.winnerId = winner.id;
+  }
+
+  await saveRoomState(sql, gate.code, status, nextState);
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleState(req, res, sql) {
+  const q = readQuery(req);
+  const code = normalizeCode(q.code);
+  const token = String(q.token || '');
+  if (code.length !== CODE_LEN) return json(res, 400, { error: 'Enter a 4-letter room code' });
+
+  await prune(sql);
+  const room = await loadRoom(sql, code);
+  if (!room) return json(res, 404, { error: 'No room with that code' });
+  return json(res, 200, await snapshot(sql, room, token, q.afterMoo));
+}
+
+export default async function gamesHandler(req, res) {
+  let sql;
+  try {
+    sql = getSql();
+  } catch (e) {
+    return json(res, 500, { error: e.message });
+  }
+
+  try {
+    await ensureSchema(sql);
+    if (req.method === 'GET') return await handleState(req, res, sql);
+    if (req.method === 'POST') {
+      const action = readBody(req).action;
+      if (action === 'create') return await handleCreate(req, res, sql);
+      if (action === 'join') return await handleJoin(req, res, sql);
+      if (action === 'leave') return await handleLeave(req, res, sql);
+      if (action === 'start') return await handleStart(req, res, sql);
+      if (action === 'answer') return await handleAnswer(req, res, sql);
+      if (action === 'moo') return await handleMoo(req, res, sql);
+      if (action === 'again') return await handleAgain(req, res, sql);
+      if (action === 'cancel') return await handleCancel(req, res, sql);
+      if (action === 'skip') return await handleSkip(req, res, sql);
+      if (action === 'veto') return await handleVeto(req, res, sql);
+      if (action === 'vetoResolve') return await handleVetoResolve(req, res, sql);
+      if (action === 'dispute') return await handleDispute(req, res, sql);
+      if (action === 'override') return await handleOverride(req, res, sql);
+      if (action === 'resume') return await handleResume(req, res, sql);
+      if (action === 'editRound') return await handleEditRound(req, res, sql);
+      if (action === 'editScores') return await handleEditScores(req, res, sql);
+      if (action === 'setOptions') return await handleSetOptions(req, res, sql);
+      return json(res, 400, { error: 'Unknown action' });
+    }
+    return json(res, 405, { error: 'Method not allowed' });
+  } catch (e) {
+    console.error('Games API error:', e);
+    return json(res, 500, { error: 'Could not reach the barn', details: e.message });
+  }
+}

@@ -1,0 +1,2352 @@
+(() => {
+  const API = '/api/games';
+  const POLL_MS = 900;
+  const GAMES = [
+    {
+      id: 'herd',
+      name: 'Herd',
+      blurb: 'Herd mentality wins.',
+      hostIsPlayer: true,
+    },
+  ];
+
+  const app = document.getElementById('app');
+  const overlayRoot = document.getElementById('game-overlay');
+  const state = {
+    screen: 'picker',
+    gameId: null,
+    hostOpen: false,
+    joinOpen: false,
+    inviteJoin: false,
+    code: '',
+    name: '',
+    answerDraft: '',
+    error: '',
+    busy: false,
+    room: null,
+    role: null,
+    token: null,
+    toast: '',
+    lastMooId: 0,
+    lastMadCowId: null,
+    revealTick: 0,
+    judgingStartedAt: 0,
+    serverSkew: 0,
+    settingsOpen: false,
+    settingsTab: 'history',
+    overrideOpen: false,
+    overrideGroups: {},
+    scoreDraft: {},
+    madCowDraft: '',
+    historyRound: null,
+    howToOpen: false,
+    _herdKey: '',
+    _revealFrame: '',
+  };
+
+  let pollTimer = null;
+  let toastTimer = null;
+  let revealTimer = null;
+  let judgingTimer = null;
+  let lastRenderKey = '';
+  let lastOverlayKey = '';
+  let audioCtx = null;
+
+  function gameById(id) {
+    return GAMES.find((game) => game.id === id) || null;
+  }
+
+  function currentGame() {
+    return gameById(state.gameId) || gameById(state.room?.gameId) || GAMES[0];
+  }
+
+  function youId() {
+    return state.room?.you?.id || null;
+  }
+
+  function youPlayer() {
+    return (state.room?.players || []).find((p) => p.id === youId()) || null;
+  }
+
+  function sortPlayersForHerd(players) {
+    const me = youId();
+    return [...(players || [])].sort((a, b) => {
+      const sa = Number(a.score || 0);
+      const sb = Number(b.score || 0);
+      if (sb !== sa) return sb - sa;
+      if (me && a.id === me && b.id !== me) return -1;
+      if (me && b.id === me && a.id !== me) return 1;
+      return 0;
+    });
+  }
+
+  function cowNameLine(p) {
+    const hostMark = p.isHost
+      ? '<span class="host-badge" title="Host" aria-label="Host">★</span>'
+      : '';
+    return `${hostMark}<span class="cow-name">${escapeHtml(p.name)}</span>`;
+  }
+
+  function inGame() {
+    return Boolean(state.room && state.room.phase && state.room.phase !== 'lobby');
+  }
+
+  const TARGET_SCORE_CHOICES = [5, 6, 7, 8, 10, 12, 15];
+
+  function targetScoreValue() {
+    const n = Number(state.room?.targetScore);
+    return Number.isFinite(n) && n > 0 ? n : 8;
+  }
+
+  function playToKicker() {
+    return `first to ${targetScoreValue()}`;
+  }
+
+  function cowSvg(seed, madCow) {
+    const spots = madCow
+      ? [[22, 28, 7], [46, 24, 5], [38, 40, 6]]
+      : [[22, 28, 7], [46, 24, 5], [38, 40, 6]];
+    const fill = madCow ? '#ff8fb8' : '#fff6e4';
+    const spot = madCow ? '#d94884' : '#2b2b2b';
+    const shift = (seed || 0) % 3;
+    const circles = spots
+      .map(([x, y, r], i) => {
+        const dx = ((i + shift) % 3) - 1;
+        return `<circle cx="${x + dx * 2}" cy="${y}" r="${r}" fill="${spot}"/>`;
+      })
+      .join('');
+    return `
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <ellipse cx="32" cy="38" rx="20" ry="15" fill="${fill}" stroke="#1b2416" stroke-width="2.5"/>
+        <ellipse cx="16" cy="24" rx="8" ry="10" fill="${fill}" stroke="#1b2416" stroke-width="2.5"/>
+        <ellipse cx="48" cy="24" rx="8" ry="10" fill="${fill}" stroke="#1b2416" stroke-width="2.5"/>
+        <ellipse cx="16" cy="24" rx="4" ry="5.5" fill="#f3b7c4"/>
+        <ellipse cx="48" cy="24" rx="4" ry="5.5" fill="#f3b7c4"/>
+        ${circles}
+        <circle cx="25" cy="36" r="2.5" fill="#1b2416"/>
+        <circle cx="39" cy="36" r="2.5" fill="#1b2416"/>
+        <ellipse cx="32" cy="45" rx="8" ry="5.5" fill="#f3b7c4" stroke="#1b2416" stroke-width="2"/>
+        <circle cx="29.2" cy="45" r="1.2" fill="#1b2416"/>
+        <circle cx="34.8" cy="45" r="1.2" fill="#1b2416"/>
+      </svg>
+    `;
+  }
+
+  function unlockAudio() {
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) audioCtx = new Ctx();
+    }
+    if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
+  }
+
+  function tone({ freq = 440, dur = 0.18, type = 'sine', gain = 0.08, slide = 0 }) {
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const amp = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(40, freq + slide), now + dur);
+    amp.gain.setValueAtTime(gain, now);
+    amp.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(amp);
+    amp.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  function playMoo(long) {
+    unlockAudio();
+    tone({ freq: 180, dur: long ? 0.7 : 0.38, type: 'sawtooth', gain: 0.07, slide: -70 });
+    setTimeout(() => tone({ freq: 140, dur: long ? 0.55 : 0.28, type: 'sawtooth', gain: 0.06, slide: -40 }), long ? 280 : 160);
+  }
+
+  function playDing() {
+    unlockAudio();
+    tone({ freq: 660, dur: 0.12, type: 'triangle', gain: 0.07 });
+    setTimeout(() => tone({ freq: 880, dur: 0.16, type: 'triangle', gain: 0.06 }), 90);
+  }
+
+  function playPoint() {
+    unlockAudio();
+    tone({ freq: 520, dur: 0.1, type: 'square', gain: 0.04 });
+    setTimeout(() => tone({ freq: 780, dur: 0.18, type: 'square', gain: 0.04 }), 80);
+  }
+
+  function storageKey(code, kind) {
+    return `pasture:${kind}:${code}`;
+  }
+
+  function saveSession(code, role, token, gameId) {
+    sessionStorage.setItem('pasture:last', JSON.stringify({ code, role, token, gameId }));
+    sessionStorage.setItem(storageKey(code, role), token);
+  }
+
+  function loadSession() {
+    try {
+      return JSON.parse(sessionStorage.getItem('pasture:last') || 'null');
+    } catch {
+      return null;
+    }
+  }
+
+  function clearSession(code) {
+    const last = loadSession();
+    if (last?.code) {
+      sessionStorage.removeItem(storageKey(last.code, 'host'));
+      sessionStorage.removeItem(storageKey(last.code, 'player'));
+    }
+    if (code) {
+      sessionStorage.removeItem(storageKey(code, 'host'));
+      sessionStorage.removeItem(storageKey(code, 'player'));
+    }
+    sessionStorage.removeItem('pasture:last');
+  }
+
+  function setToast(message) {
+    state.toast = message;
+    render();
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      state.toast = '';
+      render();
+    }, 1800);
+  }
+
+  function stopPoll() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function startPoll() {
+    stopPoll();
+    pollTimer = setInterval(() => {
+      refreshRoom().catch(() => {});
+    }, POLL_MS);
+  }
+
+  function stopRevealClock() {
+    if (revealTimer) {
+      clearInterval(revealTimer);
+      revealTimer = null;
+    }
+  }
+
+  function revealKeyframe() {
+    const room = state.room;
+    if (room?.phase !== 'reveal') return null;
+    const elapsed = revealElapsed();
+    const { mergeAt, groupsUntil, scoresUntil, madCowUntil } = revealBeats();
+    let beat = 0;
+    if (elapsed >= madCowUntil) beat = 4;
+    else if (elapsed >= scoresUntil) beat = 3;
+    else if (elapsed >= groupsUntil) beat = 2;
+    else if (elapsed >= mergeAt) beat = 1;
+    return { beat };
+  }
+
+  function startRevealClock() {
+    if (revealTimer) return;
+    revealTimer = setInterval(() => {
+      if (!isJudgingFlowPhase()) return;
+      if (state.room?.phase === 'reveal') {
+        const frame = revealKeyframe();
+        const next = frame ? JSON.stringify(frame) : '';
+        if (next && next !== state._revealFrame) {
+          state._revealFrame = next;
+          render();
+        }
+        patchJudgingFlowUi(false);
+      }
+    }, 250);
+  }
+
+  function stopJudgingClock() {
+    if (judgingTimer) {
+      clearInterval(judgingTimer);
+      judgingTimer = null;
+    }
+  }
+
+  function startJudgingClock() {
+    if (judgingTimer) return;
+    judgingTimer = setInterval(patchJudgingProgress, 450);
+  }
+
+  function judgingElapsed() {
+    if (!state.judgingStartedAt) return 0;
+    return Math.max(0, Date.now() - state.judgingStartedAt);
+  }
+
+  function roomForRenderKey() {
+    const room = state.room;
+    if (!room) return null;
+    const players = (room.players || []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      score: p.score,
+      madCow: p.madCow,
+      answered: p.answered,
+      answer: p.answer,
+    }));
+    const slim = {
+      code: room.code,
+      phase: room.phase,
+      round: room.round,
+      prompt: room.prompt,
+      players,
+      role: room.role,
+      you: room.you,
+      winnerId: room.winnerId,
+      madCowId: room.madCowId,
+      disputed: room.disputed,
+      holdReveal: room.holdReveal,
+      history: room.history,
+      targetScore: room.targetScore,
+      vetoCount: room.vetoCount,
+      vetoed: room.vetoed,
+    };
+    if (room.phase === 'reveal' || room.phase === 'finished') {
+      slim.reveal = room.reveal;
+      slim.revealStartedAt = room.revealStartedAt;
+    }
+    return slim;
+  }
+
+  function patchJudgingProgress() {
+    if (state.room?.phase !== 'judging') {
+      patchJudgingFlowUi(false);
+      return;
+    }
+    const panel = app.querySelector('.judging-panel');
+    if (!panel) return;
+    const elapsed = judgingElapsed();
+    const status = panel.querySelector('.judging-status');
+    if (status) status.textContent = judgingStatusLabel(elapsed);
+    const progress = Math.min(92, 8 + elapsed / 200);
+    const fill = panel.querySelector('.judging-progress-fill');
+    if (fill) fill.style.width = `${progress.toFixed(1)}%`;
+    const bar = panel.querySelector('.judging-progress');
+    if (bar) bar.setAttribute('aria-valuenow', String(Math.round(progress)));
+  }
+
+  function patchJudgingAnswers() {
+    const panel = app.querySelector('.judging-panel');
+    const players = state.room?.players || [];
+    if (!panel || !players.length) return;
+    const list = panel.querySelector('.judging-answers');
+    if (!list) return;
+    players.forEach((p) => {
+      let card = list.querySelector(`[data-player-id="${p.id}"]`);
+      if (!card) {
+        card = document.createElement('div');
+        card.className = 'judging-card is-wait';
+        card.dataset.playerId = p.id;
+        card.innerHTML = `<b>${escapeHtml(p.name)}</b><span class="judging-skel" aria-hidden="true"></span>`;
+        list.appendChild(card);
+      }
+      if (!p.answer) return;
+      card.classList.remove('is-wait');
+      card.classList.add('is-in');
+      let text = card.querySelector('.judging-answer-text');
+      const skel = card.querySelector('.judging-skel');
+      if (!text) {
+        if (skel) skel.remove();
+        text = document.createElement('span');
+        text.className = 'judging-answer-text';
+        card.appendChild(text);
+      }
+      text.textContent = p.answer;
+    });
+  }
+
+  function judgingStatusLabel(elapsed) {
+    const steps = [
+      [0, 'Gathering every answer…'],
+      [1100, 'Reading what everyone wrote…'],
+      [3200, 'Spotting matches…'],
+      [5800, 'Sorting the herd…'],
+      [9500, 'Consulting the judge…'],
+      [15000, 'Stampeding toward results…'],
+    ];
+    let label = steps[0][1];
+    for (const [at, text] of steps) {
+      if (elapsed >= at) label = text;
+    }
+    return label;
+  }
+
+  async function api(method, payload, query) {
+    const url = new URL(API, window.location.origin);
+    if (query) {
+      Object.entries(query).forEach(([k, v]) => url.searchParams.set(k, v));
+    }
+    const opts = { method, headers: {} };
+    if (payload) {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(payload);
+    }
+    const res = await fetch(url, opts);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Something went wrong');
+    return data;
+  }
+
+  function parsePath() {
+    const parts = location.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
+    if (parts[0] !== 'games') return { screen: 'picker', gameId: null };
+    if (!parts[1]) return { screen: 'picker', gameId: null };
+    return { screen: 'menu', gameId: parts[1].toLowerCase() };
+  }
+
+  function gameUrl(gameId, roomCode) {
+    const path = gameId ? `/games/${gameId}` : '/games';
+    if (!roomCode) return path;
+    return `${path}?room=${encodeURIComponent(roomCode)}`;
+  }
+
+  function inviteUrl() {
+    const gameId = state.room?.gameId || state.gameId || GAMES[0]?.id;
+    const code = state.room?.code || (state.inviteJoin ? state.code : '');
+    if (!gameId || !code) return '';
+    return `${location.origin}${gameUrl(gameId, code)}`;
+  }
+
+  async function shareInvite() {
+    const url = inviteUrl();
+    if (!url) return;
+    unlockAudio();
+    try {
+      await navigator.clipboard.writeText(url);
+      setToast('Copied to clipboard');
+    } catch {
+      setToast(url);
+    }
+  }
+
+  function setUrl(path, replace) {
+    if (replace) history.replaceState(null, '', path);
+    else history.pushState(null, '', path);
+  }
+
+  function applyRoute() {
+    const route = parsePath();
+    if (route.screen === 'picker') {
+      if (!state.room) {
+        state.screen = 'picker';
+        state.gameId = null;
+        state.hostOpen = false;
+        state.joinOpen = false;
+      }
+      return;
+    }
+    const game = gameById(route.gameId);
+    if (!game) {
+      setUrl('/games', true);
+      state.screen = 'picker';
+      state.gameId = null;
+      return;
+    }
+    state.gameId = game.id;
+    if (!state.room) state.screen = 'menu';
+  }
+
+  function revealBeats() {
+    const mergeAt = 500;
+    const groupsUntil = mergeAt + 1300;
+    const scoresUntil = groupsUntil + 1400;
+    const madCowUntil = scoresUntil + 1600;
+    return { mergeAt, answersUntil: mergeAt, groupsUntil, scoresUntil, madCowUntil };
+  }
+
+  function isJudgingFlowPhase() {
+    const phase = state.room?.phase;
+    return phase === 'judging' || phase === 'reveal';
+  }
+
+  function madCowRevealed() {
+    if (state.room?.phase !== 'reveal') return true;
+    if (!state.room?.reveal?.newMadCow) return true;
+    return revealElapsed() >= revealBeats().madCowUntil;
+  }
+
+  function madCowVisible() {
+    return Boolean(youPlayer()?.madCow) && madCowRevealed();
+  }
+
+  function playerLooksMadCow(player) {
+    return Boolean(player?.madCow) && madCowRevealed();
+  }
+
+  function applyRoom(room) {
+    const prevPhase = state.room?.phase;
+    const prevPrompt = state.room?.prompt;
+    const prevMadCow = state.lastMadCowId;
+    state.room = room;
+    state.role = room.role;
+    state.gameId = room.gameId || state.gameId;
+    if (Number.isFinite(Number(room.serverNow))) {
+      state.serverSkew = Date.now() - Number(room.serverNow);
+    }
+    if (room.phase && room.phase !== 'lobby') state.screen = 'game';
+    else if (state.role === 'host') state.screen = 'host';
+    else if (state.role === 'player') state.screen = 'player';
+
+    const me = youPlayer();
+    document.body.classList.toggle('is-mad-cow', madCowVisible());
+
+    if (room.phase !== 'reveal') {
+      if (me?.madCow && prevMadCow !== me.id) {
+        playMoo(true);
+        setToast('You are the Mad Cow');
+      }
+      state.lastMadCowId = me?.madCow ? me.id : null;
+      state._revealEffectBeat = -1;
+    } else if (madCowVisible()) {
+      state.lastMadCowId = me.id;
+    }
+
+    (room.moos || []).forEach((moo) => {
+      if (moo.id > state.lastMooId) {
+        state.lastMooId = moo.id;
+        playMoo(false);
+        setToast('Moooo!');
+      }
+    });
+
+    if (room.phase === 'reveal' && prevPhase !== 'reveal') {
+      state._revealFrame = '';
+      state._revealEffectBeat = -1;
+      stopJudgingClock();
+      startRevealClock();
+    }
+    if (room.phase !== prevPhase) state._herdKey = '';
+    if (room.phase !== 'reveal') stopRevealClock();
+    if (room.phase === 'judging' && prevPhase !== 'judging') {
+      state.judgingStartedAt = Date.now();
+      startJudgingClock();
+    }
+    if (room.phase !== 'judging') {
+      stopJudgingClock();
+      if (room.phase !== 'reveal') state.judgingStartedAt = 0;
+    }
+    if (room.phase === 'answering' && (prevPhase !== 'answering' || room.prompt !== prevPrompt)) {
+      state.answerDraft = '';
+      state.overrideOpen = false;
+      state._mergeRound = null;
+    }
+    if (room.phase === 'lobby') {
+      state.overrideOpen = false;
+      state.historyRound = null;
+      state.settingsOpen = false;
+      state.settingsTab = 'history';
+    }
+    if (room.disputed && state.role === 'host' && !state._openedDispute) {
+      state._openedDispute = true;
+      openOverrideFromReveal();
+    }
+    if (!room.disputed) state._openedDispute = false;
+  }
+
+  function currentRevealGroups() {
+    return state.room?.reveal?.groups || [];
+  }
+
+  function openOverrideFromReveal() {
+    const groups = currentRevealGroups();
+    const map = {};
+    groups.forEach((group, index) => {
+      (group.memberIds || []).forEach((id) => {
+        map[id] = String(index + 1);
+      });
+    });
+    (state.room?.players || []).forEach((p) => {
+      if (!map[p.id]) map[p.id] = String(Object.keys(map).length + 1);
+    });
+    state.overrideGroups = map;
+    state.overrideOpen = true;
+  }
+
+  function groupsFromDraft(draft) {
+    const buckets = new Map();
+    (state.room?.players || []).forEach((p) => {
+      const key = String(draft[p.id] || p.id);
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(p.id);
+    });
+    return [...buckets.values()];
+  }
+
+  function openSettings() {
+    state.settingsOpen = true;
+    state.settingsTab = 'history';
+    state.scoreDraft = Object.fromEntries((state.room?.players || []).map((p) => [p.id, p.score || 0]));
+    state.madCowDraft = state.room?.madCowId || '';
+    render();
+  }
+
+  async function refreshRoom() {
+    if (!state.room?.code || !state.token) return;
+    try {
+      const data = await api('GET', null, {
+        code: state.room.code,
+        token: state.token,
+        afterMoo: String(state.lastMooId || 0),
+      });
+      if (data.room.role === 'guest') {
+        stopPoll();
+        clearSession(state.room.code);
+        state.screen = 'menu';
+        state.room = null;
+        state.token = null;
+        state.error = 'You left the herd';
+        setUrl(gameUrl(state.gameId), true);
+        render();
+        return;
+      }
+      applyRoom(data.room);
+      state.error = '';
+      render();
+    } catch (e) {
+      if (/no room/i.test(e.message)) {
+        stopPoll();
+        clearSession(state.room?.code);
+        state.screen = 'menu';
+        state.room = null;
+        state.token = null;
+        state.error = 'That room closed';
+        setUrl(gameUrl(state.gameId), true);
+        render();
+      }
+    }
+  }
+
+  async function hostGame() {
+    const game = currentGame();
+    if (game.hostIsPlayer && !String(state.name || '').trim()) {
+      state.error = 'Pick a name';
+      state.hostOpen = true;
+      render();
+      return;
+    }
+    state.busy = true;
+    state.error = '';
+    render();
+    try {
+      unlockAudio();
+      const data = await api('POST', { action: 'create', gameId: game.id, name: state.name });
+      state.token = data.hostToken;
+      applyRoom(data.room);
+      saveSession(data.room.code, 'host', data.hostToken, data.room.gameId);
+      setUrl(gameUrl(data.room.gameId, data.room.code), true);
+      startPoll();
+    } catch (e) {
+      state.error = e.message;
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  async function joinGame() {
+    state.busy = true;
+    state.error = '';
+    render();
+    try {
+      unlockAudio();
+      const data = await api('POST', { action: 'join', code: state.code, name: state.name });
+      state.token = data.playerToken;
+      applyRoom(data.room);
+      saveSession(data.room.code, 'player', data.playerToken, data.room.gameId);
+      setUrl(gameUrl(data.room.gameId, data.room.code), true);
+      startPoll();
+    } catch (e) {
+      state.error = e.message;
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  async function saveTargetScore(raw) {
+    if (state.role !== 'host' || state.room?.phase !== 'lobby' || !state.room?.code) return;
+    const targetScore = Number(raw);
+    if (!TARGET_SCORE_CHOICES.includes(targetScore)) return;
+    if (targetScore === targetScoreValue()) return;
+    state.busy = true;
+    render();
+    try {
+      const data = await api('POST', {
+        action: 'setOptions',
+        code: state.room.code,
+        token: state.token,
+        targetScore,
+      });
+      applyRoom(data.room);
+    } catch (e) {
+      setToast(e.message);
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  async function startGame() {
+    unlockAudio();
+    state.busy = true;
+    render();
+    try {
+      const data = await api('POST', {
+        action: 'start',
+        code: state.room.code,
+        token: state.token,
+      });
+      applyRoom(data.room);
+    } catch (e) {
+      state.error = e.message;
+      setToast(e.message);
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  async function submitAnswer() {
+    const answer = String(state.answerDraft || '').trim();
+    if (!answer) {
+      state.error = 'Write an answer';
+      render();
+      return;
+    }
+    unlockAudio();
+    state.busy = true;
+    render();
+    try {
+      const data = await api('POST', {
+        action: 'answer',
+        code: state.room.code,
+        token: state.token,
+        answer,
+        afterMoo: state.lastMooId,
+      });
+      applyRoom(data.room);
+      playDing();
+    } catch (e) {
+      state.error = e.message;
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  async function mooAt() {
+    unlockAudio();
+    try {
+      const data = await api('POST', {
+        action: 'moo',
+        code: state.room.code,
+        token: state.token,
+        afterMoo: state.lastMooId,
+      });
+      applyRoom(data.room);
+      render();
+    } catch (e) {
+      setToast(e.message);
+    }
+  }
+
+  async function playAgain() {
+    unlockAudio();
+    try {
+      const data = await api('POST', {
+        action: 'again',
+        code: state.room.code,
+        token: state.token,
+      });
+      applyRoom(data.room);
+      render();
+    } catch (e) {
+      setToast(e.message);
+    }
+  }
+
+  async function postAction(action, extra = {}) {
+    unlockAudio();
+    state.busy = true;
+    render();
+    try {
+      const data = await api('POST', {
+        action,
+        code: state.room.code,
+        token: state.token,
+        afterMoo: state.lastMooId,
+        ...extra,
+      });
+      applyRoom(data.room);
+      state.error = '';
+    } catch (e) {
+      state.error = e.message;
+      setToast(e.message);
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  async function skipQuestion() {
+    await postAction('skip');
+  }
+
+  async function vetoQuestion() {
+    await postAction('veto', { afterMoo: state.lastMooId });
+  }
+
+  async function resolveVeto(decision) {
+    await postAction('vetoResolve', { decision });
+  }
+
+  async function disputeResults() {
+    await postAction('dispute');
+  }
+
+  async function saveOverride() {
+    const round = state.historyRound || state.room?.round;
+    const groups = groupsFromDraft(state.overrideGroups);
+    if (state.historyRound && state.historyRound !== state.room?.round) {
+      await postAction('editRound', { round, groups });
+    } else {
+      await postAction('override', { groups });
+    }
+    state.overrideOpen = false;
+    state.historyRound = null;
+  }
+
+  async function resumeReveal() {
+    await postAction('resume');
+    state.overrideOpen = false;
+  }
+
+  async function cancelGame() {
+    await postAction('cancel');
+    state.settingsOpen = false;
+    render();
+  }
+
+  async function saveScores() {
+    await postAction('editScores', {
+      scores: state.scoreDraft,
+      madCowId: state.madCowDraft || null,
+    });
+  }
+
+  async function leaveRoom() {
+    const code = state.room?.code;
+    const token = state.token;
+    const gameId = state.gameId || state.room?.gameId;
+    stopPoll();
+    stopRevealClock();
+    stopJudgingClock();
+    if (code && token) {
+      try {
+        await api('POST', { action: 'leave', code, token });
+      } catch {
+        // still leave locally
+      }
+    }
+    clearSession(code);
+    document.body.classList.remove('is-mad-cow');
+    state.screen = 'menu';
+    state.gameId = gameId;
+    state.room = null;
+    state.token = null;
+    state.role = null;
+    state.hostOpen = false;
+    state.joinOpen = false;
+    state.inviteJoin = false;
+    state.error = '';
+    state.answerDraft = '';
+    setUrl(gameUrl(gameId), true);
+    render();
+  }
+
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function escapeAttr(value) {
+    return escapeHtml(value).replace(/'/g, '&#39;');
+  }
+
+  function renderHowToPlayBody() {
+    const playTo = state.room?.targetScore ? targetScoreValue() : 8;
+    return `
+      <div class="howto-body">
+        <p class="howto-tagline">Herd mentality wins — but only if you’re <em>not</em> the Mad Cow.</p>
+        <ol class="howto-steps">
+          <li><strong>Gather the herd.</strong> You need at least 3 players. The host plays too.</li>
+          <li><strong>Answer the question.</strong> Each round, everyone types an answer on their own phone. No peeking.</li>
+          <li><strong>Find the biggest group.</strong> We bucket answers that mean the same thing. The largest bucket scores <strong>+1 point</strong> each (ties and “everyone matched” rounds score nobody).</li>
+          <li><strong>Mad Cow.</strong> If you’re the only one who didn’t match anyone, you become the <strong>Mad Cow</strong> (pink cow). Mad Cows can’t win until someone else takes the role.</li>
+          <li><strong>Win the pasture.</strong> First to <strong>${playTo}</strong> points wins (host picks the target in the lobby).</li>
+        </ol>
+        <ul class="howto-tips">
+          <li><strong>Veto question</strong> — players can ask the host to skip a bad prompt. The host chooses Keep or Skip.</li>
+          <li><strong>Dispute results</strong> — after scores show, players can flag a round for the host to fix grouping.</li>
+          <li><strong>Settings</strong> — peek at past questions anytime; host can adjust scores or cancel the game.</li>
+        </ul>
+      </div>
+    `;
+  }
+
+  function renderHowToModal() {
+    return `
+      <div class="howto-backdrop" data-action="howto-close">
+        <div class="howto-sheet howto-sheet--large" data-howto-sheet="1">
+          <h2>How to Play</h2>
+          <p class="kicker howto-kicker">Herd</p>
+          ${renderHowToPlayBody()}
+          <button class="btn-ghost" data-action="howto-close" type="button">Close</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function mountHowToModal() {
+    if (!overlayRoot) return;
+    const existing = overlayRoot.querySelector('.howto-backdrop');
+    if (!state.howToOpen) {
+      existing?.remove();
+      return;
+    }
+    if (existing) return;
+    overlayRoot.insertAdjacentHTML('beforeend', renderHowToModal());
+  }
+
+  function renderHowToPromoButton() {
+    return `<button class="btn-howto" data-action="howto-open" type="button">How to Play</button>`;
+  }
+
+  function renderPicker() {
+    return `
+      <header class="brand">
+        ${cowSvg(1).replace('<svg', '<svg class="brand-mark"')}
+        <h1>Games</h1>
+      </header>
+      <section class="panel">
+        <h2>Pick a game</h2>
+        <p class="lede">Choose a game, then host or join.</p>
+        <div class="game-grid">
+          ${GAMES.map((game) => `
+            <button class="game-card" data-game="${game.id}" type="button">
+              <div class="game-art">${cowSvg(2)}</div>
+              <div>
+                <strong>${game.name}</strong>
+                <span>${game.blurb}</span>
+              </div>
+            </button>
+          `).join('')}
+        </div>
+      </section>
+    `;
+  }
+
+  function renderMenu() {
+    const game = currentGame();
+    const joinForm = `
+          <form class="join-box" data-form="join">
+            ${state.inviteJoin ? `
+              <p class="invite-room">Room <strong>${escapeHtml(state.code)}</strong></p>
+              <button class="btn-ghost change-code-btn" data-action="change-room-code" type="button">Change room code</button>
+              <input id="room-code" type="hidden" value="${escapeAttr(state.code)}" />
+            ` : `
+              <label for="room-code">Room code</label>
+              <input id="room-code" class="code-input" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${escapeAttr(state.code)}" />
+            `}
+            <label for="player-name">Your name</label>
+            <input id="player-name" class="name-input" type="text" maxlength="16" autocomplete="nickname" value="${escapeAttr(state.name)}" />
+            <button class="btn-join" type="submit" ${state.busy ? 'disabled' : ''}>Enter the barn</button>
+          </form>
+    `;
+    return `
+      <header class="brand">
+        ${cowSvg(1).replace('<svg', '<svg class="brand-mark"')}
+        <h1>${escapeHtml(game.name.toUpperCase())}</h1>
+        <p>${state.inviteJoin ? 'You’re invited' : 'Host and play on this device'}</p>
+      </header>
+      <section class="panel">
+        ${state.inviteJoin ? `
+          <h2>Join ${escapeHtml(game.name)}</h2>
+          <p class="lede">Just pick a name — the room code is already in the link.</p>
+          ${joinForm}
+        ` : `
+          <h2>Host or join</h2>
+          <p class="lede">The host plays too, so everyone picks a name.</p>
+          <div class="actions">
+            <button class="btn-host" data-action="toggle-host" type="button">Host ${escapeHtml(game.name)}</button>
+            <button class="btn-join" data-action="toggle-join" type="button">Join a Game</button>
+          </div>
+          ${state.hostOpen ? `
+            <form class="join-box" data-form="host">
+              <label for="host-name">Your name</label>
+              <input id="host-name" class="name-input" type="text" maxlength="16" autocomplete="nickname" value="${escapeAttr(state.name)}" />
+              <button class="btn-host" type="submit" ${state.busy ? 'disabled' : ''}>Open the barn</button>
+            </form>
+          ` : ''}
+          ${state.joinOpen ? joinForm : ''}
+        `}
+        ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ''}
+        ${renderHowToPromoButton()}
+        <button class="btn-ghost back-link" data-action="back" type="button">All games</button>
+      </section>
+    `;
+  }
+
+  function herdPlayersKey(players) {
+    return sortPlayersForHerd(players).map((p) => {
+      const mad = playerLooksMadCow(p);
+      return `${p.id}:${p.name}:${p.score ?? 0}:${mad ? 1 : 0}:${p.answered ? 1 : 0}:${p.isHost ? 1 : 0}`;
+    }).join('|');
+  }
+
+  function patchCowRow(players, root) {
+    if (!root) return;
+    const list = sortPlayersForHerd(players || []);
+    let row = root.querySelector('.cow-row');
+    if (!list.length) {
+      if (row) row.remove();
+      if (!root.querySelector('.empty-herd')) {
+        const empty = document.createElement('p');
+        empty.className = 'empty-herd';
+        empty.textContent = 'The pasture is empty. Waiting for cows…';
+        root.appendChild(empty);
+      }
+      return;
+    }
+    const empty = root.querySelector('.empty-herd');
+    if (empty) empty.remove();
+    if (!row) {
+      row = document.createElement('div');
+      row.className = 'cow-row';
+      root.appendChild(row);
+    }
+    const me = youId();
+    list.forEach((p, i) => {
+      const mad = playerLooksMadCow(p);
+      let card = row.querySelector(`[data-player-id="${p.id}"]`);
+      if (!card) {
+        card = document.createElement('div');
+        card.className = `cow-card${mad ? ' is-mad' : ''}${p.id === me ? ' is-you' : ''}`;
+        card.dataset.playerId = p.id;
+        card.dataset.madCow = mad ? '1' : '0';
+        card.innerHTML = `${cowSvg(i + 3, mad)}<b></b>`;
+        row.appendChild(card);
+      }
+      card.classList.toggle('is-mad', mad);
+      card.classList.toggle('is-you', p.id === me);
+      const nameEl = card.querySelector('b');
+      if (nameEl) nameEl.innerHTML = cowNameLine(p);
+      row.appendChild(card);
+      if (card.dataset.madCow !== (mad ? '1' : '0')) {
+        card.dataset.madCow = mad ? '1' : '0';
+        const svg = card.querySelector('svg');
+        if (svg) svg.outerHTML = cowSvg(i + 3, mad);
+      }
+      let pip = card.querySelector('.score-pip');
+      if (inGame()) {
+        if (!pip) {
+          pip = document.createElement('span');
+          pip.className = 'score-pip';
+          card.appendChild(pip);
+        }
+        pip.textContent = String(p.score ?? 0);
+      } else if (pip) {
+        pip.remove();
+      }
+    });
+    [...row.querySelectorAll('[data-player-id]')].forEach((el) => {
+      if (!list.some((p) => p.id === el.dataset.playerId)) el.remove();
+    });
+  }
+
+  function syncHerdViews() {
+    const players = state.room?.players || [];
+    const key = herdPlayersKey(players);
+    if (key === state._herdKey) return;
+    state._herdKey = key;
+    app.querySelectorAll('.herd, .score-strip').forEach((root) => patchCowRow(players, root));
+    app.querySelectorAll('.herd > h2').forEach((h2) => {
+      if (/in the herd/i.test(h2.textContent)) {
+        h2.textContent = `${players.length} in the herd`;
+      }
+    });
+    const startBtn = app.querySelector('[data-action="start"]');
+    if (startBtn && state.screen === 'host') {
+      const canStart = players.length >= 3;
+      startBtn.disabled = !canStart || state.busy;
+      startBtn.textContent = canStart ? 'Start Game' : 'Need 3 cows';
+    }
+  }
+
+  function roomBodyKey(room) {
+    if (!room) return '';
+    const slim = { ...room };
+    delete slim.players;
+    return JSON.stringify(slim);
+  }
+
+  function onlyHerdPlayersChanged(prevKey, key) {
+    if (!prevKey || prevKey === key) return false;
+    let a;
+    let b;
+    try {
+      a = JSON.parse(prevKey);
+      b = JSON.parse(key);
+    } catch {
+      return false;
+    }
+    if (a.screen !== b.screen || a.busy !== b.busy || a.error !== b.error) return false;
+    if (!a.room || !b.room || a.room.phase !== b.room.phase) return false;
+    if (roomBodyKey(a.room) !== roomBodyKey(b.room)) return false;
+    if (b.room.phase === 'answering') {
+      const me = youPlayer();
+      const hasForm = Boolean(app.querySelector('[data-form="answer"]'));
+      if (Boolean(me?.answered) === hasForm) return false;
+    }
+    return JSON.stringify(a.room.players) !== JSON.stringify(b.room.players);
+  }
+
+  function patchAnsweringStatus() {
+    const panel = app.querySelector('section.panel');
+    if (!panel) return;
+    const list = panel.querySelector('.answer-status');
+    if (list) list.outerHTML = renderAnsweredList();
+    const waiting = waitingPlayers();
+    const last = waiting.length === 1 ? waiting[0] : null;
+    const me = youPlayer();
+    const existingMoo = panel.querySelector('[data-action="moo"]');
+    if (last && me && last.id !== me.id) {
+      if (!existingMoo) {
+        const btn = document.createElement('button');
+        btn.className = 'btn-moo';
+        btn.dataset.action = 'moo';
+        btn.type = 'button';
+        btn.textContent = `Moo at ${last.name}`;
+        panel.appendChild(btn);
+      } else {
+        existingMoo.textContent = `Moo at ${last.name}`;
+      }
+    } else if (existingMoo) {
+      existingMoo.remove();
+    }
+    let hurry = panel.querySelector('.hurry');
+    if (last && me && last.id === me.id) {
+      if (!hurry) {
+        hurry = document.createElement('p');
+        hurry.className = 'lede hurry';
+        hurry.textContent = 'The herd is waiting on you…';
+        panel.appendChild(hurry);
+      }
+    } else if (hurry) {
+      hurry.remove();
+    }
+    patchAnsweringVeto();
+  }
+
+  function patchAnsweringVeto() {
+    if (state.room?.phase !== 'answering' || state.role === 'host') return;
+    const panel = app.querySelector('section.panel');
+    if (!panel) return;
+    let btn = panel.querySelector('[data-action="veto"]');
+    if (!btn) return;
+    btn.disabled = Boolean(state.room.vetoed) || state.busy;
+    btn.textContent = state.room.vetoed ? 'Veto sent' : 'Veto question';
+  }
+
+  function renderGameOptionsEditor({ showLockedNote } = {}) {
+    const ts = targetScoreValue();
+    const locked = state.room?.phase !== 'lobby' || state.role !== 'host';
+    const disabled = state.busy || locked;
+    return `
+      <div class="game-options">
+        <label class="option-row">
+          <span>Points to win</span>
+          <select class="target-score-select" data-target-score="1" ${disabled ? 'disabled' : ''}>
+            ${TARGET_SCORE_CHOICES.map((n) => `
+              <option value="${n}" ${n === ts ? 'selected' : ''}>${n}</option>
+            `).join('')}
+          </select>
+        </label>
+        ${showLockedNote && locked ? '<p class="lede option-note">Change this in the lobby before you start.</p>' : ''}
+      </div>
+    `;
+  }
+
+  function renderCows(players) {
+    const list = sortPlayersForHerd(players);
+    if (!list.length) return `<p class="empty-herd">The pasture is empty. Waiting for cows…</p>`;
+    return `
+      <div class="cow-row">
+        ${list.map((p, i) => {
+          const mad = playerLooksMadCow(p);
+          const isYou = p.id === youId();
+          return `
+          <div
+            class="cow-card${mad ? ' is-mad' : ''}${isYou ? ' is-you' : ''}"
+            data-player-id="${escapeAttr(p.id)}"
+            data-mad-cow="${mad ? '1' : '0'}"
+          >
+            ${cowSvg(i + 3, mad)}
+            <b>${cowNameLine(p)}</b>
+            ${typeof p.score === 'number' && inGame() ? `<span class="score-pip">${p.score}</span>` : ''}
+          </div>
+        `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  function renderHost() {
+    const room = state.room;
+    const letters = String(room.code).split('');
+    const canStart = room.players.length >= 3;
+    return `
+      <header class="brand">
+        <h1>HERD</h1>
+        <p>Host screen</p>
+      </header>
+      <section class="lobby">
+        <div class="lobby-hero">
+          <p class="kicker">Room code</p>
+          <div class="room-code">${letters.map((ch) => `<span>${ch}</span>`).join('')}</div>
+          <button class="btn-share" data-action="share-invite" type="button">Copy to clipboard</button>
+          <p class="join-hint">Invite link — they only enter a name. Or give them the code at ${escapeHtml(location.host)}/games/herd.</p>
+        </div>
+        <div class="herd">
+          <h2>${room.players.length} in the herd</h2>
+          ${renderCows(room.players)}
+        </div>
+        ${renderGameOptionsEditor()}
+        ${renderHowToPromoButton()}
+        <button class="btn-start" data-action="start" type="button" ${canStart && !state.busy ? '' : 'disabled'}>
+          ${canStart ? 'Start Game' : 'Need 3 cows'}
+        </button>
+        <button class="btn-ghost" data-action="leave" type="button">Close room</button>
+      </section>
+    `;
+  }
+
+  function renderPlayerLobby() {
+    const room = state.room;
+    const you = room.you?.name || state.name;
+    return `
+      <header class="brand">
+        <h1>HERD</h1>
+        <p>You're in</p>
+      </header>
+      <section class="panel player-wait">
+        <h2>Welcome, ${escapeHtml(you)}</h2>
+        <p class="lede">Waiting for the host to start. First to ${targetScoreValue()} wins. Need at least 3 cows.</p>
+        <div class="you-pill">Room ${escapeHtml(room.code)}</div>
+        <div class="herd" style="margin-top:16px; box-shadow:none;">
+          <h2>The herd</h2>
+          ${renderCows(room.players)}
+        </div>
+        ${renderHowToPromoButton()}
+        <button class="btn-ghost" data-action="leave" type="button">Leave</button>
+      </section>
+    `;
+  }
+
+  function waitingPlayers() {
+    return (state.room?.players || []).filter((p) => !p.answered);
+  }
+
+  function renderAnsweredList() {
+    return `
+      <ul class="answer-status">
+        ${(state.room.players || []).map((p) => `
+          <li class="${p.answered ? 'done' : 'wait'}">
+            <span>${escapeHtml(p.name)}</span>
+            <b>${p.answered ? 'In' : 'Thinking'}</b>
+          </li>
+        `).join('')}
+      </ul>
+    `;
+  }
+
+  function renderAnswering() {
+    const room = state.room;
+    const me = youPlayer();
+    const waiting = waitingPlayers();
+    const last = waiting.length === 1 ? waiting[0] : null;
+    const iAnswered = Boolean(me?.answered);
+    const canMoo = Boolean(last && me && last.id !== me.id);
+
+    return `
+      <header class="brand compact">
+        <p class="kicker">Round ${room.round} · ${playToKicker()}</p>
+        <h1 class="prompt">${escapeHtml(room.prompt)}</h1>
+      </header>
+      <section class="panel">
+        ${iAnswered ? `
+          <h2>Locked in</h2>
+          <p class="lede">Waiting on the rest of the herd.</p>
+        ` : `
+          <form class="join-box" data-form="answer">
+            <label for="herd-answer">Your answer</label>
+            <input id="herd-answer" class="name-input" type="text" maxlength="40" autocomplete="off" value="${escapeAttr(state.answerDraft)}" />
+            <button class="btn-host" type="submit" ${state.busy ? 'disabled' : ''}>Send it</button>
+          </form>
+        `}
+        ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ''}
+        ${renderAnsweredList()}
+        ${canMoo ? `
+          <button class="btn-moo" data-action="moo" type="button">Moo at ${escapeHtml(last.name)}</button>
+        ` : ''}
+        ${last && me && last.id === me.id ? `
+          <p class="lede hurry">The herd is waiting on you…</p>
+        ` : ''}
+        ${state.role === 'host' ? `
+          <button class="btn-ghost skip-btn" data-action="skip" type="button">Skip stupid question</button>
+        ` : `
+          <button
+            class="btn-ghost veto-btn"
+            data-action="veto"
+            type="button"
+            ${room.vetoed || state.busy ? 'disabled' : ''}
+          >${room.vetoed ? 'Veto sent' : 'Veto question'}</button>
+        `}
+      </section>
+      <div class="score-strip">${renderCows(room.players)}</div>
+    `;
+  }
+
+  function revealElapsed() {
+    const started = Date.parse(state.room?.revealStartedAt || '');
+    if (!Number.isFinite(started)) return 0;
+    return Math.max(0, Date.now() - (state.serverSkew || 0) - started);
+  }
+
+  function judgingFlowView() {
+    const room = state.room;
+    const inReveal = room.phase === 'reveal';
+    const players = room.players || [];
+    const reveal = room.reveal || {};
+    const elapsed = inReveal ? revealElapsed() : judgingElapsed();
+    const beats = inReveal ? revealBeats() : null;
+    const showGroups = inReveal && (room.holdReveal || (beats && elapsed >= beats.mergeAt));
+    const showScored = inReveal && (room.holdReveal || (beats && elapsed >= beats.groupsUntil));
+    const showScoreMsg = inReveal && beats && elapsed >= beats.scoresUntil;
+    const showMadCow = inReveal && beats && elapsed >= beats.madCowUntil && reveal.newMadCow;
+    const showScoreboard = inReveal && beats && elapsed >= beats.madCowUntil;
+
+    let title = 'Judging answers';
+    let status = judgingStatusLabel(elapsed);
+    let progress = Math.min(92, 8 + elapsed / 200);
+    if (inReveal) {
+      progress = 100;
+      if (showScoreboard) {
+        title = 'Round results';
+        status = 'Scores updated';
+      } else if (showMadCow) {
+        title = 'Round results';
+        status = 'Someone stood alone…';
+      } else if (showScoreMsg) {
+        title = 'Round results';
+        status = (reveal.scorers || []).length
+          ? 'The most common answer scores.'
+          : 'No unique herd this round. Nobody scores.';
+      } else if (showGroups) {
+        title = 'Same herd';
+        status = showScored ? 'Matches locked in' : 'Grouping answers…';
+      } else {
+        title = 'Judging answers';
+        status = 'Verdict is in…';
+      }
+    }
+
+    return {
+      title,
+      status,
+      progress,
+      hideOrbit: Boolean(showGroups),
+      answersMode: showGroups ? 'groups' : 'cards',
+      players,
+      reveal,
+      showGroups,
+      showScored,
+      showScoreMsg,
+      showMadCow,
+      showScoreboard,
+    };
+  }
+
+  function renderJudgingCards(players) {
+    return players.map((p) => `
+      <div
+        class="judging-card ${p.answer ? 'is-in' : 'is-wait'}"
+        data-player-id="${escapeAttr(p.id)}"
+      >
+        <b>${escapeHtml(p.name)}</b>
+        ${p.answer
+          ? `<span class="judging-answer-text">${escapeHtml(p.answer)}</span>`
+          : '<span class="judging-skel" aria-hidden="true"></span>'}
+      </div>
+    `).join('');
+  }
+
+  function groupAnswerText(group) {
+    const unique = [...new Set((group.answers || []).map((a) => String(a).trim()).filter(Boolean))];
+    return unique.join(', ');
+  }
+
+  function herdGroupsKey(reveal) {
+    return JSON.stringify((reveal?.groups || []).map((group) => [
+      group.memberIds || [],
+      group.answers || [],
+      Boolean(group.scored),
+    ]));
+  }
+
+  function renderHerdGroups(reveal, players, { scored, awaiting }) {
+    const nameOf = (id) => players.find((p) => p.id === id)?.name || 'Cow';
+    const groups = reveal.groups || [];
+    return `
+      <div class="herd-groups ${scored ? 'is-settled' : ''}">
+        ${groups.map((group, gi) => {
+          const multi = group.memberIds.length > 1;
+          const answerText = groupAnswerText(group);
+          return `
+            <div
+              class="herd-group ${multi ? 'is-cluster' : 'is-solo'}${group.scored && scored ? ' scored' : ''}${awaiting ? ' is-awaiting' : ''}"
+              data-group="${gi}"
+            >
+              <div class="herd-group-members">
+                ${group.memberIds.map((id) => `
+                  <span class="herd-member" data-player-id="${escapeAttr(id)}">${escapeHtml(nameOf(id))}</span>
+                `).join('')}
+              </div>
+              <span class="herd-group-answer">${escapeHtml(answerText)}</span>
+              ${group.scored && scored ? '<em class="herd-point">+1</em>' : ''}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  function syncHerdGroupScored(container, reveal, scored) {
+    const groups = reveal.groups || [];
+    groups.forEach((group, gi) => {
+      const el = container.querySelector(`[data-group="${gi}"]`);
+      if (!el) return;
+      el.classList.toggle('scored', Boolean(group.scored && scored));
+      const point = el.querySelector('.herd-point');
+      if (group.scored && scored) {
+        if (!point) {
+          const em = document.createElement('em');
+          em.className = 'herd-point';
+          em.textContent = '+1';
+          el.appendChild(em);
+        }
+      } else if (point) {
+        point.remove();
+      }
+    });
+  }
+
+  function runHerdMergeAnimation(container, reveal, players, scored) {
+    if (container.dataset.mergeRunning === '1') return;
+    const groups = reveal.groups || [];
+    const oldCards = [...container.querySelectorAll('.judging-card')];
+    if (!oldCards.length) {
+      container.innerHTML = renderHerdGroups(reveal, players, { scored });
+      container.dataset.mode = 'groups';
+      container.dataset.herdKey = herdGroupsKey(reveal);
+      return;
+    }
+
+    const starts = new Map();
+    oldCards.forEach((card) => {
+      if (card.dataset.playerId) starts.set(card.dataset.playerId, card.getBoundingClientRect());
+    });
+
+    const clones = oldCards.map((card) => {
+      const rect = starts.get(card.dataset.playerId);
+      const fly = card.cloneNode(true);
+      fly.classList.add('judging-card-fly');
+      fly.style.width = `${rect.width}px`;
+      return fly;
+    });
+
+    container.dataset.mode = 'groups';
+    container.dataset.mergeRunning = '1';
+    container.classList.add('is-merge-stage');
+    container.innerHTML = renderHerdGroups(reveal, players, { scored: false, awaiting: true });
+
+    const clusters = [...container.querySelectorAll('.herd-group')];
+    let maxEnd = 0;
+
+    groups.forEach((group, gi) => {
+      const cluster = clusters[gi];
+      if (!cluster) return;
+      const target = cluster.getBoundingClientRect();
+      const tx = target.left + target.width / 2;
+      const ty = target.top + Math.min(target.height * 0.42, 48);
+
+      group.memberIds.forEach((pid, idx) => {
+        const start = starts.get(pid);
+        const cardIdx = oldCards.findIndex((c) => c.dataset.playerId === pid);
+        const fly = clones[cardIdx];
+        if (!start || !fly) return;
+
+        const delay = gi * 70 + idx * 45;
+        const duration = group.memberIds.length > 1 ? 580 : 480;
+        maxEnd = Math.max(maxEnd, delay + duration);
+
+        fly.style.position = 'fixed';
+        fly.style.left = `${start.left}px`;
+        fly.style.top = `${start.top}px`;
+        fly.style.margin = '0';
+        fly.style.zIndex = '120';
+        fly.style.pointerEvents = 'none';
+        fly.style.transition = `transform ${duration}ms cubic-bezier(0.22, 1, 0.36, 1) ${delay}ms, opacity ${duration - 120}ms ease ${delay + 80}ms`;
+        document.body.appendChild(fly);
+
+        const sx = start.left + start.width / 2;
+        const sy = start.top + start.height / 2;
+        const dx = tx - sx;
+        const dy = ty - sy;
+        const scale = group.memberIds.length > 1 ? 0.25 : 0.72;
+
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            fly.style.transform = `translate(${dx}px, ${dy}px) scale(${scale})`;
+            fly.style.opacity = group.memberIds.length > 1 ? '0' : '0.15';
+          });
+        });
+      });
+    });
+
+    if (!maxEnd) maxEnd = 600;
+
+    setTimeout(() => {
+      clones.forEach((fly) => fly.remove());
+      clusters.forEach((cluster) => {
+        cluster.classList.remove('is-awaiting');
+        cluster.classList.add('is-landed');
+      });
+      syncHerdGroupScored(container, reveal, scored);
+      container.dataset.mergeRunning = '';
+      container.dataset.herdKey = herdGroupsKey(reveal);
+      container.classList.remove('is-merge-stage');
+      if (scored) container.querySelector('.herd-groups')?.classList.add('is-settled');
+      playDing();
+    }, maxEnd + 40);
+  }
+
+  function renderJudgingActions(view) {
+    const room = state.room;
+    let html = '';
+    if (room.phase === 'judging' && state.role === 'host') {
+      html += '<button class="btn-ghost skip-btn" data-action="skip" type="button">Skip stupid question</button>';
+    }
+    if (room.phase === 'reveal' && view.showGroups) {
+      if (room.disputed) {
+        html += `<p class="lede dispute-note">${escapeHtml(room.disputedBy || 'Someone')} disputed these results. Waiting on the host.</p>`;
+      } else {
+        html += '<button class="btn-ghost dispute-btn" data-action="dispute" type="button">Dispute results</button>';
+      }
+      if (state.role === 'host') {
+        html += '<button class="btn-join override-btn" data-action="override-open" type="button">Override results</button>';
+      }
+      if (state.role === 'host' && (room.holdReveal || room.disputed)) {
+        html += '<button class="btn-start keep-going-btn" data-action="resume" type="button">Keep going</button>';
+      }
+    }
+    return html;
+  }
+
+  function renderJudgingFoot(view) {
+    const { reveal, players, showMadCow, showScoreboard } = view;
+    const nameOf = (id) => players.find((p) => p.id === id)?.name || 'Cow';
+    let html = '';
+    if (showMadCow) {
+      html += `
+        <div class="mad-banner">
+          ${cowSvg(9, true)}
+          <div>
+            <h2>${escapeHtml(nameOf(reveal.madCowId))} is the Mad Cow</h2>
+            <p>The only one left out of the herd.</p>
+          </div>
+        </div>
+      `;
+    }
+    if (showScoreboard) {
+      html += `
+        <div class="scoreboard">
+          ${players.slice().sort((a, b) => b.score - a.score).map((p) => `
+            <div class="score-line ${p.madCow ? 'is-mad' : ''}">
+              <span>${escapeHtml(p.name)}${p.madCow ? ' · Mad Cow' : ''}</span>
+              <b>${p.score}</b>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+    return html;
+  }
+
+  function applyRevealSideEffects() {
+    if (state.room?.phase !== 'reveal') return;
+    const beat = revealKeyframe()?.beat ?? 0;
+    const prev = state._revealEffectBeat ?? -1;
+    if (beat <= prev) return;
+    const reveal = state.room.reveal || {};
+    if (beat >= 1 && prev < 1) playDing();
+    if (beat >= 2 && prev < 2) playDing();
+    if (beat >= 3 && prev < 3) playPoint();
+    if (beat >= 4 && reveal.newMadCow && prev < 4) {
+      playMoo(true);
+      const me = youPlayer();
+      if (me?.madCow) {
+        state.lastMadCowId = me.id;
+        document.body.classList.add('is-mad-cow');
+      }
+    }
+    state._revealEffectBeat = beat;
+  }
+
+  function patchJudgingFlowUi(forceContent) {
+    if (!isJudgingFlowPhase()) return;
+    const panel = app.querySelector('.judging-panel');
+    if (!panel) return;
+    const view = judgingFlowView();
+    const kicker = app.querySelector('.brand.compact .kicker');
+    if (kicker) {
+      kicker.textContent = state.room.phase === 'reveal'
+        ? `Round ${state.room.round} results`
+        : `Round ${state.room.round} · ${playToKicker()}`;
+    }
+    const stage = panel.querySelector('.judging-stage');
+    if (stage) {
+      const h2 = stage.querySelector('h2');
+      const status = stage.querySelector('.judging-status');
+      const fill = stage.querySelector('.judging-progress-fill');
+      const bar = stage.querySelector('.judging-progress');
+      const orbit = stage.querySelector('.judging-orbit');
+      if (h2) h2.textContent = view.title;
+      if (status) status.textContent = view.status;
+      if (fill) fill.style.width = `${view.progress.toFixed(1)}%`;
+      if (bar) bar.setAttribute('aria-valuenow', String(Math.round(view.progress)));
+      if (orbit) orbit.hidden = view.hideOrbit;
+    }
+    const answers = panel.querySelector('.judging-answers');
+    if (answers && view.answersMode === 'groups') {
+      const herdKey = herdGroupsKey(view.reveal);
+      if (answers.dataset.mode !== 'groups' && answers.dataset.mergeRunning !== '1') {
+        state._mergeRound = state.room.round;
+        runHerdMergeAnimation(answers, view.reveal, view.players, view.showScored);
+      } else if (answers.dataset.mode === 'groups' && answers.dataset.mergeRunning !== '1') {
+        if (answers.dataset.herdKey && answers.dataset.herdKey !== herdKey) {
+          answers.innerHTML = renderHerdGroups(view.reveal, view.players, { scored: view.showScored });
+        } else {
+          syncHerdGroupScored(answers, view.reveal, view.showScored);
+        }
+        answers.dataset.herdKey = herdKey;
+      }
+    } else if (answers && (forceContent || answers.dataset.mode !== 'cards')) {
+      answers.dataset.mode = 'cards';
+      answers.dataset.mergeRunning = '';
+      answers.classList.remove('is-merge-stage');
+      answers.innerHTML = renderJudgingCards(view.players);
+    }
+    const actions = panel.querySelector('.judging-actions');
+    const actionsHtml = renderJudgingActions(view);
+    if (actionsHtml) {
+      if (!actions) {
+        const el = document.createElement('div');
+        el.className = 'judging-actions';
+        panel.appendChild(el);
+      }
+      const target = panel.querySelector('.judging-actions');
+      if (forceContent || target.innerHTML !== actionsHtml) target.innerHTML = actionsHtml;
+    } else if (actions) {
+      actions.remove();
+    }
+    let foot = panel.querySelector('.judging-foot');
+    const footHtml = renderJudgingFoot(view);
+    if (footHtml) {
+      if (!foot) {
+        foot = document.createElement('div');
+        foot.className = 'judging-foot';
+        panel.appendChild(foot);
+      }
+      if (forceContent || foot.innerHTML !== footHtml) foot.innerHTML = footHtml;
+    } else if (foot) {
+      foot.remove();
+    }
+    if (state.room.phase === 'judging') patchJudgingAnswers();
+    applyRevealSideEffects();
+    syncHerdViews();
+  }
+
+  function renderJudgingFlow() {
+    const room = state.room;
+    const view = judgingFlowView();
+    const kicker = room.phase === 'reveal'
+      ? `Round ${room.round} results`
+      : `Round ${room.round} · ${playToKicker()}`;
+    const actionsHtml = renderJudgingActions(view);
+    const footHtml = renderJudgingFoot(view);
+
+    return `
+      <header class="brand compact">
+        <p class="kicker">${escapeHtml(kicker)}</p>
+        <h1 class="prompt">${escapeHtml(room.prompt)}</h1>
+      </header>
+      <section class="panel judging-panel">
+        <div class="judging-stage">
+          <div class="judging-orbit" aria-hidden="true" ${view.hideOrbit ? 'hidden' : ''}>
+            ${cowSvg(2)}
+            ${cowSvg(3)}
+            ${cowSvg(4)}
+          </div>
+          <h2>${escapeHtml(view.title)}</h2>
+          <p class="judging-status">${escapeHtml(view.status)}</p>
+          <div
+            class="judging-progress"
+            role="progressbar"
+            aria-valuenow="${Math.round(view.progress)}"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-label="${room.phase === 'reveal' ? 'Results' : 'Judging in progress'}"
+          >
+            <div class="judging-progress-fill" style="width:${view.progress.toFixed(1)}%"></div>
+            <span class="judging-progress-shine" aria-hidden="true"></span>
+          </div>
+        </div>
+        <div class="judging-answers" data-mode="${view.answersMode}">
+          ${view.answersMode === 'groups'
+            ? renderHerdGroups(view.reveal, view.players, { scored: view.showScored })
+            : renderJudgingCards(view.players)}
+        </div>
+        ${actionsHtml ? `<div class="judging-actions">${actionsHtml}</div>` : ''}
+        ${footHtml ? `<div class="judging-foot">${footHtml}</div>` : ''}
+      </section>
+      <div class="score-strip">${renderCows(room.players)}</div>
+    `;
+  }
+
+  function renderFinished() {
+    const room = state.room;
+    const winner = (room.players || []).find((p) => p.id === room.winnerId);
+    return `
+      <header class="brand">
+        ${cowSvg(1, winner?.madCow).replace('<svg', '<svg class="brand-mark"')}
+        <h1>HERD</h1>
+        <p>Stampede over</p>
+      </header>
+      <section class="panel player-wait">
+        <h2>${winner ? `${escapeHtml(winner.name)} wins` : 'The herd has a winner'}</h2>
+        <div class="scoreboard">
+          ${(room.players || []).slice().sort((a, b) => b.score - a.score).map((p) => `
+            <div class="score-line ${p.madCow ? 'is-mad' : ''}">
+              <span>${escapeHtml(p.name)}${p.madCow ? ' · Mad Cow' : ''}</span>
+              <b>${p.score}</b>
+            </div>
+          `).join('')}
+        </div>
+        ${state.role === 'host' ? `
+          <button class="btn-start" data-action="again" type="button">Play Again?</button>
+        ` : `<p class="lede">Waiting for the host to play again.</p>`}
+        <button class="btn-ghost" data-action="leave" type="button">${state.role === 'host' ? 'Close room' : 'Leave'}</button>
+      </section>
+    `;
+  }
+
+  function renderGame() {
+    const phase = state.room?.phase;
+    if (phase === 'answering') return renderAnswering();
+    if (phase === 'judging' || phase === 'reveal') return renderJudgingFlow();
+    if (phase === 'finished') return renderFinished();
+    return renderJudgingFlow();
+  }
+
+  function renderSettingsButton() {
+    if (!state.room) return '';
+    return `<button class="settings-fab" data-action="settings" type="button" aria-label="Settings"><span class="settings-fab-icon" aria-hidden="true">⚙</span><span class="settings-fab-text">Settings</span></button>`;
+  }
+
+  function vetoHostLabel() {
+    const n = Number(state.room?.vetoCount) || 0;
+    if (n === 1) return '1 player has opted to veto';
+    return `${n} players have opted to veto`;
+  }
+
+  function renderVetoHostPrompt() {
+    if (state.role !== 'host' || state.room?.phase !== 'answering') return '';
+    if (!Number(state.room?.vetoCount)) return '';
+    return `
+      <div class="veto-host-backdrop" role="dialog" aria-labelledby="veto-host-title">
+        <div class="veto-host-sheet">
+          <h2 id="veto-host-title" class="veto-host-count">${escapeHtml(vetoHostLabel())}</h2>
+          <p class="lede">Keep this question or skip to a new one?</p>
+          <button class="btn-host" data-action="veto-keep" type="button">Keep</button>
+          <button class="btn-ghost skip-btn" data-action="veto-skip" type="button">Skip</button>
+        </div>
+      </div>
+    `;
+  }
+
+  let lastVetoOverlayKey = '';
+
+  function mountVetoHostPrompt() {
+    if (!overlayRoot || !state.room) return;
+    const show = state.role === 'host'
+      && state.room.phase === 'answering'
+      && Number(state.room.vetoCount) > 0;
+    const key = `${state.room.phase}:${state.room.vetoCount ?? 0}`;
+    const existing = overlayRoot.querySelector('.veto-host-backdrop');
+    if (!show) {
+      existing?.remove();
+      lastVetoOverlayKey = '';
+      return;
+    }
+    if (existing) {
+      if (key !== lastVetoOverlayKey) {
+        lastVetoOverlayKey = key;
+        const countEl = existing.querySelector('.veto-host-count');
+        if (countEl) countEl.textContent = vetoHostLabel();
+      }
+      return;
+    }
+    lastVetoOverlayKey = key;
+    overlayRoot.insertAdjacentHTML('beforeend', renderVetoHostPrompt());
+  }
+
+  function renderHistoryList() {
+    const history = (state.room?.history || []).filter((round) => !round.skipped || round.prompt);
+    const players = state.room?.players || [];
+    const nameOf = (id) => players.find((p) => p.id === id)?.name || 'Cow';
+    if (!history.length) return `<p class="lede">No previous questions yet.</p>`;
+    return history.map((round) => `
+      <article class="history-card">
+        <p class="kicker">Round ${round.round}${round.skipped ? ' · skipped' : ''}</p>
+        <h3>${escapeHtml(round.prompt || '')}</h3>
+        ${round.skipped ? `<p class="lede">This question was skipped.</p>` : `
+          <div class="reveal-answers">
+            ${players.map((p) => `
+              <div class="reveal-row">
+                <b>${escapeHtml(p.name)}</b>
+                <span>${escapeHtml(round.answers?.[p.id] || '')}</span>
+              </div>
+            `).join('')}
+          </div>
+          <div class="group-list">
+            ${(round.groups || []).map((group) => `
+              <div class="group-card ${group.scored ? 'scored' : ''}">
+                <strong>${(group.memberIds || []).map((id) => escapeHtml(nameOf(id))).join(', ')}</strong>
+                <span>${escapeHtml(groupAnswerText(group))}</span>
+                ${group.scored ? '<em>+1</em>' : ''}
+              </div>
+            `).join('')}
+          </div>
+          ${state.role === 'host' ? `
+            <button class="btn-ghost" data-action="edit-round" data-round="${round.round}" type="button">Edit this scoring</button>
+          ` : ''}
+        `}
+      </article>
+    `).join('');
+  }
+
+  function renderOverrideEditor() {
+    const players = state.room?.players || [];
+    const answers = state.historyRound
+      ? ((state.room?.history || []).find((round) => round.round === state.historyRound)?.answers || {})
+      : (state.room?.reveal?.answers || {});
+    return `
+      <div class="settings-sheet">
+        <h2>${state.historyRound ? `Edit round ${state.historyRound}` : 'Override results'}</h2>
+        <p class="lede">Put matching answers in the same group number.</p>
+        <div class="override-list">
+          ${players.map((p) => `
+            <label class="override-row">
+              <span><b>${escapeHtml(p.name)}</b> ${escapeHtml(answers[p.id] || p.answer || '')}</span>
+              <input class="group-input" data-override-id="${escapeAttr(p.id)}" type="number" min="1" max="8" value="${escapeAttr(state.overrideGroups[p.id] || '1')}" />
+            </label>
+          `).join('')}
+        </div>
+        <button class="btn-start" data-action="override-save" type="button">Save groups</button>
+        ${state.role === 'host' && (state.room?.holdReveal || state.room?.disputed) && !state.historyRound ? `
+          <button class="btn-join" data-action="resume" type="button">Keep going</button>
+        ` : ''}
+        <button class="btn-ghost" data-action="override-close" type="button">Close</button>
+      </div>
+    `;
+  }
+
+  function renderSettings() {
+    if (!state.settingsOpen) return '';
+    const host = state.role === 'host';
+    return `
+      <div class="settings-backdrop" data-action="settings-close">
+        <div class="settings-sheet" data-settings-sheet="1">
+          <h2>Settings</h2>
+          <div class="settings-tabs">
+            ${host && state.room?.phase === 'lobby' ? `<button class="btn-ghost ${state.settingsTab === 'game' ? 'is-on' : ''}" data-action="settings-game" type="button">Game</button>` : ''}
+            <button class="btn-ghost ${state.settingsTab === 'howto' ? 'is-on' : ''}" data-action="settings-howto" type="button">How to play</button>
+            <button class="btn-ghost ${state.settingsTab === 'history' ? 'is-on' : ''}" data-action="settings-history" type="button">Previous questions</button>
+            ${host && state.room?.phase !== 'lobby' ? `<button class="btn-ghost ${state.settingsTab === 'scores' ? 'is-on' : ''}" data-action="settings-scores" type="button">Scores</button>` : ''}
+          </div>
+          ${state.settingsTab === 'howto' ? `<div class="howto-settings">${renderHowToPlayBody()}</div>` : state.settingsTab === 'game' && host ? renderGameOptionsEditor({ showLockedNote: true }) : state.settingsTab === 'scores' && host ? `
+            <div class="override-list">
+              ${(state.room?.players || []).map((p) => `
+                <label class="override-row">
+                  <span>${escapeHtml(p.name)}</span>
+                  <input class="score-input" data-score-id="${escapeAttr(p.id)}" type="number" min="0" max="99" value="${escapeAttr(state.scoreDraft[p.id] ?? p.score ?? 0)}" />
+                </label>
+              `).join('')}
+            </div>
+            <label class="override-row">
+              <span>Mad Cow</span>
+              <select class="mad-select" data-mad-cow="1">
+                <option value="">Nobody</option>
+                ${(state.room?.players || []).map((p) => `
+                  <option value="${escapeAttr(p.id)}" ${state.madCowDraft === p.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>
+                `).join('')}
+              </select>
+            </label>
+            <button class="btn-start" data-action="save-scores" type="button">Save scores</button>
+            ${state.room?.phase !== 'lobby' ? `
+              <button class="btn-host" data-action="cancel-game" type="button">Cancel game</button>
+            ` : ''}
+          ` : renderHistoryList()}
+          <button class="btn-ghost" data-action="settings-close" type="button">Close</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderOverlay() {
+    return `${renderSettingsButton()}${state.overrideOpen ? `<div class="settings-backdrop">${renderOverrideEditor()}</div>` : ''}${renderSettings()}`;
+  }
+
+  function overlayRenderKey() {
+    return JSON.stringify({
+      hasRoom: Boolean(state.room),
+      role: state.role,
+      settingsOpen: state.settingsOpen,
+      settingsTab: state.settingsTab,
+      overrideOpen: state.overrideOpen,
+      historyRound: state.historyRound,
+      holdReveal: Boolean(state.room?.holdReveal),
+      disputed: Boolean(state.room?.disputed),
+      phase: state.room?.phase || null,
+      targetScore: state.room?.targetScore ?? null,
+      vetoCount: state.room?.vetoCount ?? 0,
+      history: state.room?.history || [],
+      players: (state.room?.players || []).map((p) => [p.id, p.name, p.score, p.madCow, p.answer || '']),
+      revealAnswers: state.room?.reveal?.answers || null,
+    });
+  }
+
+  function overlayIsEditing() {
+    const active = document.activeElement;
+    return Boolean(active && (
+      active.classList?.contains('score-input')
+      || active.classList?.contains('group-input')
+      || active.classList?.contains('mad-select')
+    ));
+  }
+
+  function mountOverlay() {
+    if (!overlayRoot) return;
+    app.querySelectorAll('.settings-fab, .settings-backdrop').forEach((el) => el.remove());
+    if (!state.room) {
+      overlayRoot.querySelectorAll('.settings-fab, .settings-backdrop, .veto-host-backdrop').forEach((el) => el.remove());
+      lastOverlayKey = '';
+      mountHowToModal();
+      return;
+    }
+    if (!overlayRoot.querySelector('.settings-fab')) {
+      overlayRoot.insertAdjacentHTML('beforeend', renderSettingsButton());
+    }
+    const wantSheet = state.settingsOpen || state.overrideOpen;
+    const hasSheet = Boolean(overlayRoot.querySelector('.settings-backdrop'));
+    const key = overlayRenderKey();
+    if (wantSheet && hasSheet && (overlayIsEditing() || key === lastOverlayKey)) {
+      mountVetoHostPrompt();
+      return;
+    }
+    if (!wantSheet && !hasSheet && key === lastOverlayKey) {
+      mountVetoHostPrompt();
+      return;
+    }
+    lastOverlayKey = key;
+    overlayRoot.querySelectorAll('.settings-backdrop').forEach((el) => el.remove());
+    if (state.overrideOpen) {
+      overlayRoot.insertAdjacentHTML('beforeend', `<div class="settings-backdrop">${renderOverrideEditor()}</div>`);
+    } else if (state.settingsOpen) {
+      overlayRoot.insertAdjacentHTML('beforeend', renderSettings());
+    }
+    mountVetoHostPrompt();
+    mountHowToModal();
+  }
+
+  function renderKey() {
+    return JSON.stringify({
+      screen: state.screen,
+      gameId: state.gameId,
+      hostOpen: state.hostOpen,
+      joinOpen: state.joinOpen,
+      inviteJoin: state.inviteJoin,
+      code: state.inviteJoin ? state.code : '',
+      error: state.error,
+      busy: state.busy,
+      toast: state.toast,
+      howToOpen: state.howToOpen,
+      room: roomForRenderKey(),
+      role: state.role,
+      answerDraft: state.room?.phase === 'answering' ? state.answerDraft : '',
+      revealStep: revealKeyframe(),
+      settingsOpen: state.settingsOpen,
+      settingsTab: state.settingsTab,
+      overrideOpen: state.overrideOpen,
+      overrideGroups: state.overrideOpen ? state.overrideGroups : null,
+      historyRound: state.historyRound,
+      scoreDraft: state.settingsOpen ? state.scoreDraft : null,
+      madCowDraft: state.settingsOpen ? state.madCowDraft : null,
+    });
+  }
+
+  function render() {
+    const active = document.activeElement;
+    const typing = active && active.id === 'herd-answer';
+    const editingSheet = active && (
+      active.classList?.contains('score-input')
+      || active.classList?.contains('group-input')
+      || active.classList?.contains('mad-select')
+    );
+    const key = renderKey();
+    if (editingSheet && (state.settingsOpen || state.overrideOpen)) {
+      lastRenderKey = key;
+      return;
+    }
+    if (typing && state.room?.phase === 'answering' && !youPlayer()?.answered) {
+      const list = app.querySelector('.answer-status');
+      if (list) list.outerHTML = renderAnsweredList();
+      const waiting = waitingPlayers();
+      const last = waiting.length === 1 ? waiting[0] : null;
+      const me = youPlayer();
+      const existingMoo = app.querySelector('[data-action="moo"]');
+      if (last && me && last.id !== me.id && !existingMoo) {
+        const btn = document.createElement('button');
+        btn.className = 'btn-moo';
+        btn.dataset.action = 'moo';
+        btn.type = 'button';
+        btn.textContent = `Moo at ${last.name}`;
+        app.querySelector('.panel')?.appendChild(btn);
+      }
+      mountVetoHostPrompt();
+      lastRenderKey = key;
+      return;
+    }
+    if (isJudgingFlowPhase()) {
+      const panel = app.querySelector('.judging-panel');
+      if (!panel) {
+        lastRenderKey = key;
+        if (state.screen === 'game') app.innerHTML = renderGame();
+        else if (state.screen === 'host') app.innerHTML = renderHost();
+        else if (state.screen === 'player') app.innerHTML = renderPlayerLobby();
+        else if (state.screen === 'menu') app.innerHTML = renderMenu();
+        else app.innerHTML = renderPicker();
+      } else if (key !== lastRenderKey) {
+        lastRenderKey = key;
+        patchJudgingFlowUi(true);
+      } else {
+        patchJudgingFlowUi(false);
+      }
+      mountOverlay();
+      if (state.toast) {
+        const toast = document.createElement('div');
+        toast.className = 'toast';
+        toast.textContent = state.toast;
+        app.appendChild(toast);
+      }
+      return;
+    }
+
+    if (onlyHerdPlayersChanged(lastRenderKey, key)) {
+      syncHerdViews();
+      if (state.room?.phase === 'answering') patchAnsweringStatus();
+      lastRenderKey = key;
+      mountOverlay();
+      if (state.toast) {
+        const toast = document.createElement('div');
+        toast.className = 'toast';
+        toast.textContent = state.toast;
+        app.appendChild(toast);
+      }
+      return;
+    }
+
+    if (key === lastRenderKey) return;
+    lastRenderKey = key;
+    state._herdKey = '';
+
+    if (state.screen === 'game') app.innerHTML = renderGame();
+    else if (state.screen === 'host') app.innerHTML = renderHost();
+    else if (state.screen === 'player') app.innerHTML = renderPlayerLobby();
+    else if (state.screen === 'menu') app.innerHTML = renderMenu();
+    else app.innerHTML = renderPicker();
+
+    mountOverlay();
+
+    if (state.toast) {
+      const toast = document.createElement('div');
+      toast.className = 'toast';
+      toast.textContent = state.toast;
+      app.appendChild(toast);
+    }
+
+    if (state.screen === 'menu' && state.inviteJoin) {
+      document.getElementById('player-name')?.focus();
+    }
+
+    syncHerdViews();
+  }
+
+  function bind() {
+    document.addEventListener('click', (event) => {
+      if (event.target.closest('[data-howto-sheet]') && !event.target.closest('[data-action="howto-close"]')) {
+        return;
+      }
+      if (!event.target.closest('#app, #game-overlay')) return;
+      unlockAudio();
+      const gameBtn = event.target.closest('[data-game]');
+      if (gameBtn) {
+        const gameId = gameBtn.getAttribute('data-game');
+        state.gameId = gameId;
+        state.screen = 'menu';
+        state.hostOpen = false;
+        state.joinOpen = false;
+        state.error = '';
+        setUrl(gameUrl(gameId));
+        render();
+        return;
+      }
+      if (event.target.classList?.contains('settings-backdrop') && !state.overrideOpen) {
+        state.settingsOpen = false;
+        render();
+        return;
+      }
+      if (event.target.classList?.contains('howto-backdrop')) {
+        state.howToOpen = false;
+        render();
+        return;
+      }
+      const actionBtn = event.target.closest('[data-action]');
+      if (!actionBtn) return;
+      const action = actionBtn.getAttribute('data-action');
+      if (action === 'toggle-host') {
+        state.joinOpen = false;
+        state.error = '';
+        state.hostOpen = !state.hostOpen;
+        render();
+        document.getElementById('host-name')?.focus();
+      }
+      if (action === 'toggle-join') {
+        state.hostOpen = false;
+        state.joinOpen = !state.joinOpen;
+        if (state.joinOpen) state.inviteJoin = false;
+        state.error = '';
+        render();
+        if (state.inviteJoin) document.getElementById('player-name')?.focus();
+        else document.getElementById('room-code')?.focus();
+      }
+      if (action === 'change-room-code') {
+        state.inviteJoin = false;
+        state.joinOpen = true;
+        state.error = '';
+        setUrl(gameUrl(state.gameId), true);
+        render();
+        document.getElementById('room-code')?.focus();
+      }
+      if (action === 'back') {
+        state.screen = 'picker';
+        state.gameId = null;
+        state.hostOpen = false;
+        state.joinOpen = false;
+        state.inviteJoin = false;
+        state.code = '';
+        state.error = '';
+        setUrl('/games');
+        render();
+      }
+      if (action === 'share-invite') shareInvite();
+      if (action === 'start') startGame();
+      if (action === 'moo') mooAt();
+      if (action === 'again') playAgain();
+      if (action === 'leave') leaveRoom();
+      if (action === 'skip') skipQuestion();
+      if (action === 'veto') vetoQuestion();
+      if (action === 'veto-keep') resolveVeto('keep');
+      if (action === 'veto-skip') resolveVeto('skip');
+      if (action === 'dispute') disputeResults();
+      if (action === 'settings') openSettings();
+      if (action === 'settings-close') {
+        state.settingsOpen = false;
+        render();
+      }
+      if (action === 'howto-open') {
+        state.howToOpen = true;
+        render();
+      }
+      if (action === 'howto-close') {
+        state.howToOpen = false;
+        render();
+      }
+      if (action === 'settings-history') {
+        state.settingsTab = 'history';
+        render();
+      }
+      if (action === 'settings-howto') {
+        state.settingsTab = 'howto';
+        render();
+      }
+      if (action === 'settings-game') {
+        state.settingsTab = 'game';
+        render();
+      }
+      if (action === 'settings-scores') {
+        state.settingsTab = 'scores';
+        render();
+      }
+      if (action === 'override-open') openOverrideFromReveal();
+      if (action === 'override-open') render();
+      if (action === 'override-close') {
+        state.overrideOpen = false;
+        state.historyRound = null;
+        render();
+      }
+      if (action === 'override-save') saveOverride();
+      if (action === 'resume') resumeReveal();
+      if (action === 'cancel-game') cancelGame();
+      if (action === 'save-scores') saveScores();
+      if (action === 'edit-round') {
+        const roundN = Number(actionBtn.getAttribute('data-round'));
+        const round = (state.room?.history || []).find((item) => item.round === roundN);
+        const map = {};
+        (round?.groups || []).forEach((group, index) => {
+          (group.memberIds || []).forEach((id) => {
+            map[id] = String(index + 1);
+          });
+        });
+        state.historyRound = roundN;
+        state.overrideGroups = map;
+        state.overrideOpen = true;
+        state.settingsOpen = false;
+        render();
+      }
+    });
+
+    app.addEventListener('submit', (event) => {
+      const hostForm = event.target.closest('[data-form="host"]');
+      if (hostForm) {
+        event.preventDefault();
+        state.name = document.getElementById('host-name')?.value || state.name;
+        hostGame();
+        return;
+      }
+      const joinForm = event.target.closest('[data-form="join"]');
+      if (joinForm) {
+        event.preventDefault();
+        state.code = (document.getElementById('room-code')?.value || state.code || '').toUpperCase();
+        state.name = document.getElementById('player-name')?.value || '';
+        joinGame();
+        return;
+      }
+      const answerForm = event.target.closest('[data-form="answer"]');
+      if (!answerForm) return;
+      event.preventDefault();
+      state.answerDraft = document.getElementById('herd-answer')?.value || '';
+      submitAnswer();
+    });
+
+    app.addEventListener('input', (event) => {
+      if (event.target?.id === 'room-code') {
+        event.target.value = event.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+        state.code = event.target.value;
+      }
+      if (event.target && (event.target.id === 'player-name' || event.target.id === 'host-name')) {
+        state.name = event.target.value;
+      }
+      if (event.target?.id === 'herd-answer') {
+        state.answerDraft = event.target.value;
+      }
+      if (event.target?.dataset?.overrideId) {
+        state.overrideGroups[event.target.dataset.overrideId] = event.target.value;
+      }
+      if (event.target?.dataset?.scoreId) {
+        state.scoreDraft[event.target.dataset.scoreId] = event.target.value;
+      }
+      if (event.target?.dataset?.madCow) {
+        state.madCowDraft = event.target.value;
+      }
+      if (event.target?.dataset?.targetScore != null && event.target?.classList?.contains('target-score-select')) {
+        saveTargetScore(event.target.value);
+      }
+    });
+
+    window.addEventListener('popstate', () => {
+      if (state.room) return;
+      applyRoute();
+      render();
+    });
+  }
+
+  async function boot() {
+    bind();
+    const params = new URLSearchParams(location.search);
+    const joinCode = (params.get('join') || params.get('room') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+    if (joinCode.length === 4) {
+      state.code = joinCode;
+      state.joinOpen = true;
+      state.inviteJoin = true;
+      if (parsePath().screen === 'picker') {
+        setUrl(gameUrl(GAMES[0].id, joinCode), true);
+      }
+    }
+    applyRoute();
+
+    const saved = loadSession();
+    if (saved?.code && saved?.token && saved?.role) {
+      try {
+        const data = await api('GET', null, { code: saved.code, token: saved.token, afterMoo: '0' });
+        if (data.room.role === 'host' || data.room.role === 'player') {
+          state.token = saved.token;
+          const seenMoos = data.room.moos || [];
+          state.lastMooId = seenMoos.reduce((max, moo) => Math.max(max, moo.id), 0);
+          applyRoom({ ...data.room, moos: [] });
+          setUrl(gameUrl(state.gameId, data.room.code), true);
+          startPoll();
+          render();
+          return;
+        }
+      } catch {
+        clearSession(saved.code);
+      }
+    }
+    render();
+  }
+
+  boot();
+})();

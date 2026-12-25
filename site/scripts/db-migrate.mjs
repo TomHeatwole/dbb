@@ -247,6 +247,54 @@ const statements = [
     payload        JSONB NOT NULL,
     computed_at    TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
+
+  // /games party rooms (Herd lobby). Codes are 4 letters; host_token stays
+  // on the host device. Players heartbeat via lobby polls.
+  `CREATE TABLE IF NOT EXISTS party_rooms (
+    code        TEXT PRIMARY KEY,
+    game_id     TEXT NOT NULL,
+    host_token  TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'lobby',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE TABLE IF NOT EXISTS party_players (
+    id           TEXT PRIMARY KEY,
+    room_code    TEXT NOT NULL REFERENCES party_rooms(code) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    player_token TEXT NOT NULL,
+    joined_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_party_players_room
+     ON party_players (room_code, joined_at)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_party_players_room_name
+     ON party_players (room_code, lower(name))`,
+  `ALTER TABLE party_rooms ADD COLUMN IF NOT EXISTS game_state JSONB`,
+  `ALTER TABLE party_players ADD COLUMN IF NOT EXISTS score INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE party_players ADD COLUMN IF NOT EXISTS is_pink BOOLEAN NOT NULL DEFAULT false`,
+  `CREATE TABLE IF NOT EXISTS party_answers (
+    room_code    TEXT NOT NULL REFERENCES party_rooms(code) ON DELETE CASCADE,
+    round_n      INTEGER NOT NULL,
+    player_id    TEXT NOT NULL,
+    answer       TEXT NOT NULL,
+    submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (room_code, round_n, player_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS party_moos (
+    id               BIGSERIAL PRIMARY KEY,
+    room_code        TEXT NOT NULL REFERENCES party_rooms(code) ON DELETE CASCADE,
+    target_player_id TEXT NOT NULL,
+    from_player_id   TEXT NOT NULL,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_party_moos_room
+     ON party_moos (room_code, id)`,
+  `CREATE TABLE IF NOT EXISTS party_banned_prompts (
+    prompt_idx  INTEGER PRIMARY KEY,
+    prompt      TEXT NOT NULL,
+    banned_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
 ];
 
 for (const stmt of statements) {

@@ -6,10 +6,25 @@
 
 import meHandler from '../lib/me.mjs';
 import onboardHandler from '../lib/onboard.mjs';
+import gamesHandler from '../lib/games.mjs';
 import {
   handlePlayoffHprojGet,
   handlePlayoffHprojPost,
 } from '../lib/playoffHprojCacheApi.mjs';
+
+function wantsGames(req) {
+  const q = req.query || {};
+  if (q.games === '1' || q.games === 'true') return true;
+  try {
+    const url = new URL(req.url || '', 'http://localhost');
+    if (url.searchParams.get('games') === '1' || url.searchParams.get('games') === 'true') {
+      return true;
+    }
+    return /\/api\/games\/?$/.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
 
 function wantsPlayoffHproj(req) {
   const q = req.query || {};
@@ -26,6 +41,9 @@ function wantsPlayoffHproj(req) {
 }
 
 export default async function handler(req, res) {
+  if (wantsGames(req)) {
+    return gamesHandler(req, res);
+  }
   if (wantsPlayoffHproj(req)) {
     if (req.method === 'GET') return handlePlayoffHprojGet(req, res);
     if (req.method === 'POST') {
