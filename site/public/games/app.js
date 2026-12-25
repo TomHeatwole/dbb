@@ -35,7 +35,13 @@
     serverSkew: 0,
     settingsOpen: false,
     settingsTab: 'history',
+    chatOpen: false,
+    chatDraft: '',
+    chatSeenId: 0,
+    chatBusy: false,
+    chatRoom: '',
     overrideOpen: false,
+    manualJudge: false,
     overrideGroups: {},
     scoreDraft: {},
     madCowDraft: '',
@@ -399,6 +405,7 @@
       history: room.history,
       targetScore: room.targetScore,
       vetoCount: room.vetoCount,
+      chat: room.chat,
       vetoed: room.vetoed,
     };
     if (room.phase === 'reveal' || room.phase === 'finished') {
@@ -587,6 +594,16 @@
     else if (state.role === 'host') state.screen = 'host';
     else if (state.role === 'player') state.screen = 'player';
 
+    const latestChatId = latestChatMessageId(room);
+    if (state.chatRoom !== room.code) {
+      state.chatRoom = room.code;
+      state.chatOpen = false;
+      state.chatDraft = '';
+      state.chatSeenId = latestChatId;
+    } else if (state.chatOpen) {
+      state.chatSeenId = latestChatId;
+    }
+
     const me = youPlayer();
     document.body.classList.toggle('is-mad-cow', madCowVisible());
 
@@ -622,10 +639,12 @@
     if (room.phase === 'answering' && (prevPhase !== 'answering' || room.prompt !== prevPrompt)) {
       state.answerDraft = '';
       state.overrideOpen = false;
+      state.manualJudge = false;
       state._mergeRound = null;
     }
     if (room.phase === 'lobby') {
       state.overrideOpen = false;
+      state.manualJudge = false;
       state.historyRound = null;
       state.settingsOpen = false;
       state.settingsTab = 'history';
@@ -653,6 +672,19 @@
       if (!map[p.id]) map[p.id] = String(Object.keys(map).length + 1);
     });
     state.overrideGroups = map;
+    state.manualJudge = false;
+    state.overrideOpen = true;
+  }
+
+  function openManualJudge() {
+    const players = state.room?.players || [];
+    const map = {};
+    players.forEach((p, index) => {
+      map[p.id] = String(index + 1);
+    });
+    state.overrideGroups = map;
+    state.manualJudge = true;
+    state.historyRound = null;
     state.overrideOpen = true;
   }
 
@@ -996,18 +1028,22 @@
   async function saveOverride() {
     const round = state.historyRound || state.room?.round;
     const groups = groupsFromDraft(state.overrideGroups);
-    if (state.historyRound && state.historyRound !== state.room?.round) {
+    if (state.manualJudge) {
+      await postAction('manualJudge', { groups });
+    } else if (state.historyRound && state.historyRound !== state.room?.round) {
       await postAction('editRound', { round, groups });
     } else {
       await postAction('override', { groups });
     }
     state.overrideOpen = false;
+    state.manualJudge = false;
     state.historyRound = null;
   }
 
   async function resumeReveal() {
     await postAction('resume');
     state.overrideOpen = false;
+    state.manualJudge = false;
   }
 
   async function cancelGame() {
@@ -1786,6 +1822,7 @@
     const room = state.room;
     let html = '';
     if (room.phase === 'judging' && state.role === 'host') {
+      html += '<button class="btn-join manual-judge-btn" data-action="manual-judge-open" type="button">Manually judge</button>';
       html += '<button class="btn-ghost skip-btn" data-action="skip" type="button">Skip stupid question</button>';
     }
     if (room.phase === 'reveal' && view.showGroups) {
@@ -2010,9 +2047,100 @@
     return renderJudgingFlow();
   }
 
+  function latestChatMessageId(room = state.room) {
+    const chat = room?.chat || [];
+    return chat.length ? Number(chat[chat.length - 1].id) || 0 : 0;
+  }
+
+  function chatUnreadCount() {
+    if (state.chatOpen) return 0;
+    return (state.room?.chat || []).filter((msg) => Number(msg.id) > Number(state.chatSeenId || 0)).length;
+  }
+
   function renderSettingsButton() {
     if (!state.room) return '';
     return `<button class="settings-fab" data-action="settings" type="button" aria-label="Settings"><span class="settings-fab-icon" aria-hidden="true">⚙</span><span class="settings-fab-text">Settings</span></button>`;
+  }
+
+  function renderChatButton() {
+    if (!state.room) return '';
+    const unread = chatUnreadCount();
+    return `
+      <button class="chat-fab" data-action="chat" type="button" aria-label="Chat">
+        <span class="chat-fab-text">Chat</span>
+        ${unread ? `<span class="chat-unread">${unread > 9 ? '9+' : unread}</span>` : ''}
+      </button>
+    `;
+  }
+
+  function renderChatLog() {
+    const chat = state.room?.chat || [];
+    const me = youId();
+    if (!chat.length) return `<p class="lede chat-empty">No messages yet. Say hi to the herd.</p>`;
+    return chat.map((msg) => `
+      <div class="chat-line${msg.playerId === me ? ' is-you' : ''}">
+        <b>${escapeHtml(msg.name)}</b>
+        <span>${escapeHtml(msg.body)}</span>
+      </div>
+    `).join('');
+  }
+
+  function renderChat() {
+    if (!state.chatOpen) return '';
+    return `
+      <div class="chat-backdrop">
+        <div class="chat-sheet" data-chat-sheet="1">
+          <h2>Pasture chat</h2>
+          <div class="chat-log">${renderChatLog()}</div>
+          <form class="chat-form" data-form="chat">
+            <input id="herd-chat" class="name-input" type="text" maxlength="140" autocomplete="off" placeholder="Message the herd" value="${escapeAttr(state.chatDraft)}" />
+            <button class="btn-host" type="submit" ${state.chatBusy ? 'disabled' : ''}>Send</button>
+          </form>
+          <button class="btn-ghost" data-action="chat-close" type="button">Close</button>
+        </div>
+      </div>
+    `;
+  }
+
+  async function sendChat() {
+    const message = String(state.chatDraft || '').trim();
+    if (!message || !state.room?.code || state.chatBusy) return;
+    state.chatBusy = true;
+    render();
+    try {
+      const data = await api('POST', {
+        action: 'chat',
+        code: state.room.code,
+        token: state.token,
+        message,
+        afterMoo: state.lastMooId,
+      });
+      state.chatDraft = '';
+      applyRoom(data.room);
+    } catch (e) {
+      setToast(e.message);
+    } finally {
+      state.chatBusy = false;
+      render();
+      const input = document.getElementById('herd-chat');
+      if (input && state.chatOpen) input.focus();
+      scrollChatLog();
+    }
+  }
+
+  function scrollChatLog() {
+    const log = overlayRoot?.querySelector('.chat-log');
+    if (log) log.scrollTop = log.scrollHeight;
+  }
+
+  function patchChatUi() {
+    const log = overlayRoot?.querySelector('.chat-log');
+    if (!log) return;
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+    log.innerHTML = renderChatLog();
+    if (nearBottom) log.scrollTop = log.scrollHeight;
+    const fab = overlayRoot.querySelector('.chat-fab');
+    if (fab) fab.outerHTML = renderChatButton();
   }
 
   function vetoHostLabel() {
@@ -2104,7 +2232,7 @@
       : (state.room?.reveal?.answers || {});
     return `
       <div class="settings-sheet">
-        <h2>${state.historyRound ? `Edit round ${state.historyRound}` : 'Override results'}</h2>
+        <h2>${state.manualJudge ? 'Manually judge' : state.historyRound ? `Edit round ${state.historyRound}` : 'Override results'}</h2>
         <p class="lede">Put matching answers in the same group number.</p>
         <div class="override-list">
           ${players.map((p) => `
@@ -2167,7 +2295,7 @@
   }
 
   function renderOverlay() {
-    return `${renderSettingsButton()}${state.overrideOpen ? `<div class="settings-backdrop">${renderOverrideEditor()}</div>` : ''}${renderSettings()}`;
+    return `${renderChatButton()}${renderSettingsButton()}${state.overrideOpen ? `<div class="settings-backdrop">${renderOverrideEditor()}</div>` : ''}${renderSettings()}${renderChat()}`;
   }
 
   function overlayRenderKey() {
@@ -2183,6 +2311,10 @@
       phase: state.room?.phase || null,
       targetScore: state.room?.targetScore ?? null,
       vetoCount: state.room?.vetoCount ?? 0,
+      chatOpen: state.chatOpen,
+      chatBusy: state.chatBusy,
+      chat: state.room?.chat || [],
+      chatUnread: chatUnreadCount(),
       history: state.room?.history || [],
       players: (state.room?.players || []).map((p) => [p.id, p.name, p.score, p.madCow, p.answer || '']),
       revealAnswers: state.room?.reveal?.answers || null,
@@ -2195,14 +2327,39 @@
       active.classList?.contains('score-input')
       || active.classList?.contains('group-input')
       || active.classList?.contains('mad-select')
+      || active.id === 'herd-chat'
     ));
+  }
+
+  function mountChatOverlay() {
+    if (!overlayRoot || !state.room) return;
+    if (!overlayRoot.querySelector('.chat-fab')) {
+      overlayRoot.insertAdjacentHTML('beforeend', renderChatButton());
+    } else {
+      const fab = overlayRoot.querySelector('.chat-fab');
+      if (fab) fab.outerHTML = renderChatButton();
+    }
+    const existing = overlayRoot.querySelector('.chat-backdrop');
+    if (!state.chatOpen || state.settingsOpen || state.overrideOpen) {
+      existing?.remove();
+      return;
+    }
+    if (existing) {
+      if (document.activeElement?.id === 'herd-chat') {
+        patchChatUi();
+        return;
+      }
+      existing.remove();
+    }
+    overlayRoot.insertAdjacentHTML('beforeend', renderChat());
+    scrollChatLog();
   }
 
   function mountOverlay() {
     if (!overlayRoot) return;
-    app.querySelectorAll('.settings-fab, .settings-backdrop').forEach((el) => el.remove());
+    app.querySelectorAll('.settings-fab, .settings-backdrop, .chat-fab, .chat-backdrop').forEach((el) => el.remove());
     if (!state.room) {
-      overlayRoot.querySelectorAll('.settings-fab, .settings-backdrop, .veto-host-backdrop').forEach((el) => el.remove());
+      overlayRoot.querySelectorAll('.settings-fab, .settings-backdrop, .veto-host-backdrop, .chat-fab, .chat-backdrop').forEach((el) => el.remove());
       lastOverlayKey = '';
       mountHowToModal();
       return;
@@ -2214,10 +2371,12 @@
     const hasSheet = Boolean(overlayRoot.querySelector('.settings-backdrop'));
     const key = overlayRenderKey();
     if (wantSheet && hasSheet && (overlayIsEditing() || key === lastOverlayKey)) {
+      mountChatOverlay();
       mountVetoHostPrompt();
       return;
     }
     if (!wantSheet && !hasSheet && key === lastOverlayKey) {
+      mountChatOverlay();
       mountVetoHostPrompt();
       return;
     }
@@ -2228,6 +2387,7 @@
     } else if (state.settingsOpen) {
       overlayRoot.insertAdjacentHTML('beforeend', renderSettings());
     }
+    mountChatOverlay();
     mountVetoHostPrompt();
     mountHowToModal();
   }
@@ -2251,6 +2411,10 @@
       revealStep: revealKeyframe(),
       settingsOpen: state.settingsOpen,
       settingsTab: state.settingsTab,
+      chatOpen: state.chatOpen,
+      chatBusy: state.chatBusy,
+      chatDraft: state.chatOpen ? state.chatDraft : '',
+      chatUnread: chatUnreadCount(),
       overrideOpen: state.overrideOpen,
       overrideGroups: state.overrideOpen ? state.overrideGroups : null,
       historyRound: state.historyRound,
@@ -2262,6 +2426,7 @@
   function render() {
     const active = document.activeElement;
     const typing = active && active.id === 'herd-answer';
+    const typingChat = active && active.id === 'herd-chat';
     const editingSheet = active && (
       active.classList?.contains('score-input')
       || active.classList?.contains('group-input')
@@ -2269,6 +2434,11 @@
     );
     const key = renderKey();
     if (editingSheet && (state.settingsOpen || state.overrideOpen)) {
+      lastRenderKey = key;
+      return;
+    }
+    if (typingChat && state.chatOpen) {
+      patchChatUi();
       lastRenderKey = key;
       return;
     }
@@ -2380,6 +2550,11 @@
         render();
         return;
       }
+      if (event.target.classList?.contains('chat-backdrop')) {
+        state.chatOpen = false;
+        render();
+        return;
+      }
       if (event.target.classList?.contains('howto-backdrop')) {
         state.howToOpen = false;
         render();
@@ -2443,7 +2618,24 @@
       if (action === 'veto-keep') resolveVeto('keep');
       if (action === 'veto-skip') resolveVeto('skip');
       if (action === 'dispute') disputeResults();
-      if (action === 'settings') openSettings();
+      if (action === 'chat') {
+        state.chatOpen = true;
+        state.settingsOpen = false;
+        state.overrideOpen = false;
+        state.manualJudge = false;
+        state.chatSeenId = latestChatMessageId();
+        render();
+        document.getElementById('herd-chat')?.focus();
+        scrollChatLog();
+      }
+      if (action === 'chat-close') {
+        state.chatOpen = false;
+        render();
+      }
+      if (action === 'settings') {
+        state.chatOpen = false;
+        openSettings();
+      }
       if (action === 'settings-close') {
         state.settingsOpen = false;
         render();
@@ -2476,10 +2668,15 @@
         state.settingsTab = 'scores';
         render();
       }
+      if (action === 'manual-judge-open') {
+        openManualJudge();
+        render();
+      }
       if (action === 'override-open') openOverrideFromReveal();
       if (action === 'override-open') render();
       if (action === 'override-close') {
         state.overrideOpen = false;
+        state.manualJudge = false;
         state.historyRound = null;
         render();
       }
@@ -2549,6 +2746,29 @@
       }
       if (event.target?.dataset?.targetScore != null && event.target?.classList?.contains('target-score-select')) {
         saveTargetScore(event.target.value);
+      }
+    });
+
+    overlayRoot?.addEventListener('submit', (event) => {
+      const chatForm = event.target.closest('[data-form="chat"]');
+      if (!chatForm) return;
+      event.preventDefault();
+      state.chatDraft = document.getElementById('herd-chat')?.value || '';
+      sendChat();
+    });
+
+    overlayRoot?.addEventListener('input', (event) => {
+      if (event.target?.id === 'herd-chat') {
+        state.chatDraft = event.target.value;
+      }
+      if (event.target?.dataset?.overrideId) {
+        state.overrideGroups[event.target.dataset.overrideId] = event.target.value;
+      }
+      if (event.target?.dataset?.scoreId) {
+        state.scoreDraft[event.target.dataset.scoreId] = event.target.value;
+      }
+      if (event.target?.dataset?.madCow) {
+        state.madCowDraft = event.target.value;
       }
     });
 

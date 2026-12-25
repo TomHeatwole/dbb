@@ -295,6 +295,16 @@ const statements = [
     prompt      TEXT NOT NULL,
     banned_at   TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
+  `CREATE TABLE IF NOT EXISTS party_chat (
+    id          BIGSERIAL PRIMARY KEY,
+    room_code   TEXT NOT NULL REFERENCES party_rooms(code) ON DELETE CASCADE,
+    player_id   TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_party_chat_room
+     ON party_chat (room_code, id)`,
 ];
 
 for (const stmt of statements) {

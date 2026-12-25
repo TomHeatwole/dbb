@@ -4,7 +4,7 @@
  *
  * GET  /api/games?code=ABCD&token=...&afterMoo=0
  * POST /api/games { action: 'create'|'join'|'leave'|'boot'|'peek'|'claim'|'start'|...
- *   |'skip'|'veto'|'vetoResolve'|'dispute'|'override'|'resume'|'cancel'|'editScores'|'editRound'|'setOptions', ... }
+ *   |'skip'|'veto'|'vetoResolve'|'dispute'|'override'|'manualJudge'|'resume'|'cancel'|'editScores'|'editRound'|'setOptions'|'chat', ... }
  */
 
 import crypto from 'node:crypto';
@@ -31,6 +31,8 @@ const CODE_LEN = 4;
 const MAX_PLAYERS = 8;
 const MIN_PLAYERS = 3;
 const ANSWER_MAX = 40;
+const CHAT_MAX = 140;
+const CHAT_KEEP = 80;
 
 const PROMPTS = JSON.parse(
   fs.readFileSync(new URL('./herd-prompts.json', import.meta.url), 'utf8'),
@@ -75,6 +77,13 @@ function normalizeAnswer(value) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, ANSWER_MAX);
+}
+
+function normalizeChat(value) {
+  return String(value || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, CHAT_MAX);
 }
 
 function readBody(req) {
@@ -207,6 +216,20 @@ async function ensureSchema(sql) {
       prompt      TEXT NOT NULL,
       banned_at   TIMESTAMPTZ NOT NULL DEFAULT now()
     )
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS party_chat (
+      id          BIGSERIAL PRIMARY KEY,
+      room_code   TEXT NOT NULL REFERENCES party_rooms(code) ON DELETE CASCADE,
+      player_id   TEXT NOT NULL,
+      name        TEXT NOT NULL,
+      body        TEXT NOT NULL,
+      created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_party_chat_room
+      ON party_chat (room_code, id)
   `;
   schemaReady = true;
 }
@@ -516,80 +539,22 @@ async function replaceStalePrompt(sql, room) {
   return loadRoom(sql, room.code);
 }
 
-async function judgeIfReady(sql, room, players) {
-  const game = parseState(room);
-  if (!game || (game.phase !== 'answering' && game.phase !== 'judging')) return room;
+const JUDGE_RETRY_MS = 12_000;
 
-  const answers = await loadAnswers(sql, room.code, game.round);
-  if (answers.length < players.length) return room;
-
-  if (game.phase === 'answering') {
-    const claimed = await sql`
-      UPDATE party_rooms
-      SET status = 'judging',
-          updated_at = now()
-      WHERE code = ${room.code} AND status = 'answering'
-      RETURNING code
-    `;
-    if (!claimed.length) return loadRoom(sql, room.code);
-    await saveRoomState(sql, room.code, 'judging', { ...game, phase: 'judging' });
-  } else if (game.phase === 'judging') {
-    const claimed = await sql`
-      UPDATE party_rooms
-      SET updated_at = now()
-      WHERE code = ${room.code}
-        AND status = 'judging'
-        AND updated_at < now() - interval '20 seconds'
-      RETURNING code
-    `;
-    if (!claimed.length) return room;
-  }
-
-  const answerRows = players.map((player) => {
-    const found = answers.find((row) => row.player_id === player.id);
-    return { playerId: player.id, answer: found?.answer || '' };
+async function finalizeJudgedRound(sql, room, game, players, answerRows, judged, scored, nextPlayers) {
+  await saveRoomState(sql, room.code, 'judging', {
+    ...game,
+    phase: 'judging',
+    scoredRound: game.round,
+    judgingSince: null,
+    pendingReveal: {
+      groupIds: scored.groups,
+      scorers: scored.scorers,
+      roundMadCowId: scored.madCowId,
+      judgedBy: judged.judgedBy,
+      scores: Object.fromEntries(nextPlayers.map((p) => [p.id, p.score])),
+    },
   });
-
-  const alreadyScored = game.scoredRound === game.round && game.pendingReveal;
-  const judged = alreadyScored
-    ? { groups: game.pendingReveal.groupIds, judgedBy: game.pendingReveal.judgedBy }
-    : await judgeAnswers(game.prompt, answerRows);
-  const latestRoom = await loadRoom(sql, room.code);
-  const latestGame = parseState(latestRoom);
-  if (!latestGame || latestGame.round !== game.round || latestGame.prompt !== game.prompt) {
-    return latestRoom || room;
-  }
-  const scored = alreadyScored
-    ? {
-        groups: game.pendingReveal.groupIds,
-        scorers: game.pendingReveal.scorers,
-        madCowId: game.pendingReveal.roundMadCowId,
-      }
-    : scoreRound(players.map((p) => p.id), judged.groups);
-  const nextPlayers = alreadyScored
-    ? players.map((p) => ({
-        id: p.id,
-        score: Number(game.pendingReveal.scores?.[p.id] ?? p.score ?? 0),
-      }))
-    : applyScores(
-        players.map((p) => ({ id: p.id, score: Number(p.score || 0) })),
-        scored.scorers,
-      );
-
-  if (!alreadyScored) {
-    await saveRoomState(sql, room.code, 'judging', {
-      ...game,
-      phase: 'judging',
-      scoredRound: game.round,
-      pendingReveal: {
-        groupIds: scored.groups,
-        scorers: scored.scorers,
-        roundMadCowId: scored.madCowId,
-        judgedBy: judged.judgedBy,
-        scores: Object.fromEntries(nextPlayers.map((p) => [p.id, p.score])),
-      },
-    });
-  }
 
   for (const player of nextPlayers) {
     await sql`
@@ -654,9 +619,77 @@ async function judgeIfReady(sql, room, players) {
     disputed: false,
     holdReveal: false,
     disputedBy: null,
+    judgingSince: null,
+    pendingReveal: null,
+    scoredRound: game.round,
   };
   await saveRoomState(sql, room.code, 'reveal', nextState);
   return loadRoom(sql, room.code);
+}
+
+async function judgeIfReady(sql, room, players) {
+  let game = parseState(room);
+  if (!game || (game.phase !== 'answering' && game.phase !== 'judging')) return room;
+
+  const answers = await loadAnswers(sql, room.code, game.round);
+  if (answers.length < players.length) return room;
+
+  const alreadyScored = game.scoredRound === game.round && game.pendingReveal;
+
+  if (game.phase === 'answering') {
+    const claimed = await sql`
+      UPDATE party_rooms
+      SET status = 'judging',
+          updated_at = now()
+      WHERE code = ${room.code} AND status = 'answering'
+      RETURNING code
+    `;
+    if (!claimed.length) return loadRoom(sql, room.code);
+    game = {
+      ...game,
+      phase: 'judging',
+      judgingSince: new Date().toISOString(),
+    };
+    await saveRoomState(sql, room.code, 'judging', game);
+  } else if (game.phase === 'judging' && !alreadyScored) {
+    const since = game.judgingSince ? Date.parse(game.judgingSince) : 0;
+    if (Number.isFinite(since) && Date.now() - since < JUDGE_RETRY_MS) return room;
+    game = { ...game, judgingSince: new Date().toISOString() };
+    await saveRoomState(sql, room.code, 'judging', game);
+  }
+
+  const answerRows = players.map((player) => {
+    const found = answers.find((row) => row.player_id === player.id);
+    return { playerId: player.id, answer: found?.answer || '' };
+  });
+
+  const judged = alreadyScored
+    ? { groups: game.pendingReveal.groupIds, judgedBy: game.pendingReveal.judgedBy }
+    : await judgeAnswers(game.prompt, answerRows);
+  const latestRoom = await loadRoom(sql, room.code);
+  const latestGame = parseState(latestRoom);
+  if (!latestGame || latestGame.round !== game.round || latestGame.prompt !== game.prompt) {
+    return latestRoom || room;
+  }
+  game = latestGame;
+  const scored = alreadyScored
+    ? {
+        groups: game.pendingReveal.groupIds,
+        scorers: game.pendingReveal.scorers,
+        madCowId: game.pendingReveal.roundMadCowId,
+      }
+    : scoreRound(players.map((p) => p.id), judged.groups);
+  const nextPlayers = alreadyScored
+    ? players.map((p) => ({
+        id: p.id,
+        score: Number(game.pendingReveal.scores?.[p.id] ?? p.score ?? 0),
+      }))
+    : applyScores(
+        players.map((p) => ({ id: p.id, score: Number(p.score || 0) })),
+        scored.scorers,
+      );
+
+  return finalizeJudgedRound(sql, room, game, players, answerRows, judged, scored, nextPlayers);
 }
 
 async function snapshot(sql, room, token, afterMoo) {
@@ -670,7 +703,7 @@ async function snapshot(sql, room, token, afterMoo) {
 
   const ident = await identify(sql, current, token);
   await heartbeat(sql, ident.player?.id);
-  if (ident.role === 'host') {
+  if (ident.role === 'host' && current.status !== 'judging') {
     await sql`UPDATE party_rooms SET updated_at = now() WHERE code = ${current.code}`;
   }
 
@@ -691,6 +724,16 @@ async function snapshot(sql, room, token, afterMoo) {
           AND id > ${Number(afterMoo) || 0}
         ORDER BY id ASC
         LIMIT 20
+      `
+    : [];
+
+  const chat = ident.player
+    ? await sql`
+        SELECT id, player_id, name, body
+        FROM party_chat
+        WHERE room_code = ${current.code}
+        ORDER BY id DESC
+        LIMIT ${CHAT_KEEP}
       `
     : [];
 
@@ -715,6 +758,12 @@ async function snapshot(sql, room, token, afterMoo) {
         vetoed,
         vetoCount: ident.role === 'host' ? vetoIds.length : 0,
         moos: moos.map((row) => ({ id: Number(row.id), fromPlayerId: row.from_player_id })),
+        chat: chat.slice().reverse().map((row) => ({
+          id: Number(row.id),
+          playerId: row.player_id,
+          name: row.name,
+          body: row.body,
+        })),
       },
     }),
   };
@@ -1009,6 +1058,24 @@ async function handleAnswer(req, res, sql) {
     VALUES (${gate.code}, ${game.round}, ${gate.ident.player.id}, ${answer})
     ON CONFLICT (room_code, round_n, player_id)
     DO UPDATE SET answer = EXCLUDED.answer, submitted_at = now()
+  `;
+
+  const nextRoom = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, nextRoom, gate.token, Number(body.afterMoo) || 0));
+}
+
+async function handleChat(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (!gate.ident.player) return json(res, 403, { error: 'Join the herd to chat' });
+
+  const text = normalizeChat(body.message);
+  if (!text) return json(res, 400, { error: 'Write a message' });
+
+  await sql`
+    INSERT INTO party_chat (room_code, player_id, name, body)
+    VALUES (${gate.code}, ${gate.ident.player.id}, ${gate.ident.player.name}, ${text})
   `;
 
   const nextRoom = await loadRoom(sql, gate.code);
@@ -1324,6 +1391,43 @@ async function handleDispute(req, res, sql) {
   return json(res, 200, await snapshot(sql, room, gate.token, Number(body.afterMoo) || 0));
 }
 
+async function handleManualJudge(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can manually judge' });
+
+  const game = parseState(gate.room);
+  if (!game || game.phase !== 'judging') {
+    return json(res, 409, { error: 'Manual judging is only available while the herd is judging' });
+  }
+
+  const players = await loadPlayers(sql, gate.code);
+  const groups = groupsFromBody(body, players.map((p) => p.id));
+  if (!groups) return json(res, 400, { error: 'Send the corrected groups' });
+
+  const answers = await loadAnswers(sql, gate.code, game.round);
+  if (answers.length < players.length) {
+    return json(res, 409, { error: 'Still waiting on answers' });
+  }
+
+  const answerRows = players.map((player) => {
+    const found = answers.find((row) => row.player_id === player.id);
+    return { playerId: player.id, answer: found?.answer || '' };
+  });
+
+  const scored = scoreRound(players.map((p) => p.id), groups);
+  const judged = { groups: scored.groups, judgedBy: 'manual' };
+  const nextPlayers = applyScores(
+    players.map((p) => ({ id: p.id, score: Number(p.score || 0) })),
+    scored.scorers,
+  );
+
+  await finalizeJudgedRound(sql, gate.room, game, players, answerRows, judged, scored, nextPlayers);
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
 async function handleOverride(req, res, sql) {
   const body = readBody(req);
   const gate = await requireMember(sql, body);
@@ -1490,10 +1594,12 @@ export default async function gamesHandler(req, res) {
       if (action === 'vetoResolve') return await handleVetoResolve(req, res, sql);
       if (action === 'dispute') return await handleDispute(req, res, sql);
       if (action === 'override') return await handleOverride(req, res, sql);
+      if (action === 'manualJudge') return await handleManualJudge(req, res, sql);
       if (action === 'resume') return await handleResume(req, res, sql);
       if (action === 'editRound') return await handleEditRound(req, res, sql);
       if (action === 'editScores') return await handleEditScores(req, res, sql);
       if (action === 'setOptions') return await handleSetOptions(req, res, sql);
+      if (action === 'chat') return await handleChat(req, res, sql);
       return json(res, 400, { error: 'Unknown action' });
     }
     return json(res, 405, { error: 'Method not allowed' });

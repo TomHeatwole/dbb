@@ -530,6 +530,12 @@ label {
     z-index: 7;
   }
 
+  .chat-fab {
+    top: max(10px, env(safe-area-inset-top, 0px));
+    left: max(10px, env(safe-area-inset-left, 0px));
+    padding: 9px 11px;
+  }
+
   .brand.compact {
     padding-right: 0;
     max-width: 100%;
@@ -1158,6 +1164,117 @@ h1.prompt {
 
 #game-overlay > * {
   pointer-events: auto;
+}
+
+.chat-fab {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top, 0px));
+  left: max(14px, env(safe-area-inset-left, 0px));
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: auto;
+  max-width: none;
+  white-space: nowrap;
+  font-family: Nunito, "Trebuchet MS", sans-serif;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: rgba(255, 246, 228, 0.94);
+  color: #1b2416;
+  box-shadow: 0 4px 0 #1b2416;
+}
+
+.chat-unread {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #ff5a36;
+  color: #fff6e4;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.chat-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 20, 12, 0.62);
+  z-index: 9;
+  display: grid;
+  place-items: end center;
+  padding: 18px;
+}
+
+.chat-sheet {
+  width: min(440px, 100%);
+  max-height: min(78dvh, 640px);
+  display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  gap: 10px;
+  background: #fffaf0;
+  color: #1b2416;
+  border: 3px solid #1b2416;
+  border-radius: 24px;
+  padding: 18px;
+}
+
+.chat-sheet h2 {
+  margin: 0;
+}
+
+.chat-log {
+  min-height: 180px;
+  max-height: min(46dvh, 380px);
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.chat-empty {
+  margin: 12px 0;
+}
+
+.chat-line {
+  display: grid;
+  gap: 2px;
+  border: 3px solid #1b2416;
+  border-radius: 14px;
+  padding: 8px 10px;
+  background: #fff;
+}
+
+.chat-line.is-you {
+  background: #d9f3c8;
+}
+
+.chat-line b {
+  font-size: 13px;
+}
+
+.chat-line span {
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.chat-form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.chat-form .btn-host {
+  width: auto;
+  margin: 0;
+  padding-left: 16px;
+  padding-right: 16px;
 }
 
 .settings-fab {

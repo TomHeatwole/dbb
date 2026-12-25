@@ -4,8 +4,19 @@
  */
 
 const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-flash-lite-latest', 'gemini-2.0-flash'];
+const GEMINI_TIMEOUT_MS = 10_000;
 const geminiUrlFor = (model) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+
+async function fetchWithTimeout(url, options, ms = GEMINI_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function normalizeAnswer(value) {
   return String(value || '')
@@ -88,7 +99,7 @@ Return JSON only: {"groups":[{"label":"short label","members":[1,2]}]}`;
 
   for (const model of GEMINI_MODELS) {
     try {
-      const res = await fetch(`${geminiUrlFor(model)}?key=${apiKey}`, {
+      const res = await fetchWithTimeout(`${geminiUrlFor(model)}?key=${apiKey}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
