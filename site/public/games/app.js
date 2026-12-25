@@ -41,6 +41,8 @@
     madCowDraft: '',
     historyRound: null,
     howToOpen: false,
+    reclaimOpen: false,
+    reclaimPlayers: [],
     _herdKey: '',
     _revealFrame: '',
   };
@@ -246,13 +248,30 @@
   }
 
   function saveSession(code, role, token, gameId) {
-    sessionStorage.setItem('pasture:last', JSON.stringify({ code, role, token, gameId }));
+    const payload = JSON.stringify({ code, role, token, gameId });
+    sessionStorage.setItem('pasture:last', payload);
     sessionStorage.setItem(storageKey(code, role), token);
+    try {
+      localStorage.setItem('pasture:last', payload);
+      localStorage.setItem(storageKey(code, role), token);
+    } catch {
+      // private mode / blocked storage
+    }
+  }
+
+  function loadTokenForRoom(code) {
+    const normalized = String(code || '').toUpperCase();
+    if (normalized.length !== 4) return null;
+    return sessionStorage.getItem(storageKey(normalized, 'player'))
+      || sessionStorage.getItem(storageKey(normalized, 'host'))
+      || localStorage.getItem(storageKey(normalized, 'player'))
+      || localStorage.getItem(storageKey(normalized, 'host'));
   }
 
   function loadSession() {
     try {
-      return JSON.parse(sessionStorage.getItem('pasture:last') || 'null');
+      const raw = sessionStorage.getItem('pasture:last') || localStorage.getItem('pasture:last');
+      return JSON.parse(raw || 'null');
     } catch {
       return null;
     }
@@ -260,15 +279,21 @@
 
   function clearSession(code) {
     const last = loadSession();
-    if (last?.code) {
-      sessionStorage.removeItem(storageKey(last.code, 'host'));
-      sessionStorage.removeItem(storageKey(last.code, 'player'));
-    }
-    if (code) {
-      sessionStorage.removeItem(storageKey(code, 'host'));
-      sessionStorage.removeItem(storageKey(code, 'player'));
-    }
+    const codes = new Set();
+    if (last?.code) codes.add(last.code);
+    if (code) codes.add(code);
+    codes.forEach((roomCode) => {
+      sessionStorage.removeItem(storageKey(roomCode, 'host'));
+      sessionStorage.removeItem(storageKey(roomCode, 'player'));
+      localStorage.removeItem(storageKey(roomCode, 'host'));
+      localStorage.removeItem(storageKey(roomCode, 'player'));
+    });
     sessionStorage.removeItem('pasture:last');
+    try {
+      localStorage.removeItem('pasture:last');
+    } catch {
+      // ignore
+    }
   }
 
   function setToast(message) {
@@ -659,12 +684,18 @@
       });
       if (data.room.role === 'guest') {
         stopPoll();
-        clearSession(state.room.code);
-        state.screen = 'menu';
+        const code = state.room.code;
+        const gameId = state.gameId;
+        clearSession(code);
         state.room = null;
         state.token = null;
-        state.error = 'You left the herd';
-        setUrl(gameUrl(state.gameId), true);
+        state.code = code;
+        state.gameId = gameId;
+        state.screen = 'menu';
+        state.error = 'You were removed from this herd';
+        setUrl(gameUrl(gameId, code), true);
+        state.inviteJoin = true;
+        await openReclaimForCode(code);
         render();
         return;
       }
@@ -706,6 +737,95 @@
       startPoll();
     } catch (e) {
       state.error = e.message;
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  async function resumeRoom(code, token) {
+    const data = await api('GET', null, { code, token, afterMoo: '0' });
+    if (data.room.role !== 'host' && data.room.role !== 'player') {
+      return false;
+    }
+    state.token = token;
+    const seenMoos = data.room.moos || [];
+    state.lastMooId = seenMoos.reduce((max, moo) => Math.max(max, moo.id), 0);
+    applyRoom({ ...data.room, moos: [] });
+    saveSession(data.room.code, data.room.role, token, data.room.gameId);
+    setUrl(gameUrl(state.gameId, data.room.code), true);
+    state.reclaimOpen = false;
+    state.inviteJoin = false;
+    state.joinOpen = false;
+    startPoll();
+    render();
+    return true;
+  }
+
+  async function openReclaimForCode(code) {
+    try {
+      const peek = await api('POST', { action: 'peek', code });
+      if (!peek.players?.length) {
+        state.error = 'That room is empty';
+        return false;
+      }
+      if (peek.status === 'lobby') {
+        state.code = code;
+        state.inviteJoin = true;
+        state.joinOpen = true;
+        state.reclaimOpen = false;
+        return false;
+      }
+      state.code = code;
+      state.gameId = peek.gameId || state.gameId || GAMES[0].id;
+      state.reclaimPlayers = peek.players;
+      state.reclaimOpen = true;
+      state.inviteJoin = true;
+      state.joinOpen = false;
+      state.error = '';
+      return true;
+    } catch (e) {
+      state.error = e.message;
+      state.joinOpen = true;
+      return false;
+    }
+  }
+
+  async function claimPlayer(playerId) {
+    state.busy = true;
+    state.error = '';
+    render();
+    try {
+      unlockAudio();
+      const data = await api('POST', { action: 'claim', code: state.code, playerId });
+      state.token = data.playerToken;
+      applyRoom(data.room);
+      saveSession(data.room.code, 'player', data.playerToken, data.room.gameId);
+      setUrl(gameUrl(data.room.gameId, data.room.code), true);
+      state.reclaimOpen = false;
+      startPoll();
+    } catch (e) {
+      state.error = e.message;
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  async function bootPlayer(playerId) {
+    if (state.role !== 'host' || !state.room?.code) return;
+    state.busy = true;
+    render();
+    try {
+      const data = await api('POST', {
+        action: 'boot',
+        code: state.room.code,
+        token: state.token,
+        playerId,
+      });
+      applyRoom(data.room);
+    } catch (e) {
+      setToast(e.message);
     } finally {
       state.busy = false;
       render();
@@ -994,6 +1114,51 @@
     return `<button class="btn-howto" data-action="howto-open" type="button">How to Play</button>`;
   }
 
+  function renderHostBootList() {
+    const players = (state.room?.players || []).filter((p) => !p.isHost);
+    if (!players.length) {
+      return `<p class="lede">Nobody else to boot yet.</p>`;
+    }
+    return `
+      <p class="lede">Remove a player from the room. They can rejoin with the invite link.</p>
+      <div class="herd-boot-list">
+        ${players.map((p) => `
+          <div class="herd-boot-row">
+            <span>${escapeHtml(p.name)}</span>
+            <button
+              class="btn-ghost boot-player-btn"
+              data-action="boot-player"
+              data-player-id="${escapeAttr(p.id)}"
+              type="button"
+              ${state.busy ? 'disabled' : ''}
+            >Boot</button>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function renderReclaimPanel() {
+    const players = state.reclaimPlayers || [];
+    return `
+      <h2>Welcome back</h2>
+      <p class="lede">This game is already going. Tap your name to jump back in.</p>
+      <div class="reclaim-list">
+        ${players.map((p) => `
+          <button
+            class="btn-join reclaim-name-btn"
+            data-action="claim-player"
+            data-player-id="${escapeAttr(p.id)}"
+            type="button"
+            ${state.busy ? 'disabled' : ''}
+          >${escapeHtml(p.name)}${p.isHost ? ' · host' : ''}</button>
+        `).join('')}
+      </div>
+      ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ''}
+      <button class="btn-ghost change-code-btn" data-action="change-room-code" type="button">Wrong room?</button>
+    `;
+  }
+
   function renderPicker() {
     return `
       <header class="brand">
@@ -1042,7 +1207,7 @@
         <p>${state.inviteJoin ? 'You’re invited' : 'Host and play on this device'}</p>
       </header>
       <section class="panel">
-        ${state.inviteJoin ? `
+        ${state.reclaimOpen ? renderReclaimPanel() : state.inviteJoin ? `
           <h2>Join ${escapeHtml(game.name)}</h2>
           <p class="lede">Just pick a name — the room code is already in the link.</p>
           ${joinForm}
@@ -1292,6 +1457,10 @@
         <div class="herd">
           <h2>${room.players.length} in the herd</h2>
           ${renderCows(room.players)}
+        </div>
+        <div class="host-boot-panel">
+          <h3>Players</h3>
+          ${renderHostBootList()}
         </div>
         ${renderGameOptionsEditor()}
         ${renderHowToPromoButton()}
@@ -1963,11 +2132,12 @@
           <h2>Settings</h2>
           <div class="settings-tabs">
             ${host && state.room?.phase === 'lobby' ? `<button class="btn-ghost ${state.settingsTab === 'game' ? 'is-on' : ''}" data-action="settings-game" type="button">Game</button>` : ''}
+            ${host ? `<button class="btn-ghost ${state.settingsTab === 'players' ? 'is-on' : ''}" data-action="settings-players" type="button">Players</button>` : ''}
             <button class="btn-ghost ${state.settingsTab === 'howto' ? 'is-on' : ''}" data-action="settings-howto" type="button">How to play</button>
             <button class="btn-ghost ${state.settingsTab === 'history' ? 'is-on' : ''}" data-action="settings-history" type="button">Previous questions</button>
             ${host && state.room?.phase !== 'lobby' ? `<button class="btn-ghost ${state.settingsTab === 'scores' ? 'is-on' : ''}" data-action="settings-scores" type="button">Scores</button>` : ''}
           </div>
-          ${state.settingsTab === 'howto' ? `<div class="howto-settings">${renderHowToPlayBody()}</div>` : state.settingsTab === 'game' && host ? renderGameOptionsEditor({ showLockedNote: true }) : state.settingsTab === 'scores' && host ? `
+          ${state.settingsTab === 'howto' ? `<div class="howto-settings">${renderHowToPlayBody()}</div>` : state.settingsTab === 'players' && host ? renderHostBootList() : state.settingsTab === 'game' && host ? renderGameOptionsEditor({ showLockedNote: true }) : state.settingsTab === 'scores' && host ? `
             <div class="override-list">
               ${(state.room?.players || []).map((p) => `
                 <label class="override-row">
@@ -2069,7 +2239,8 @@
       hostOpen: state.hostOpen,
       joinOpen: state.joinOpen,
       inviteJoin: state.inviteJoin,
-      code: state.inviteJoin ? state.code : '',
+      reclaimOpen: state.reclaimOpen,
+      code: state.inviteJoin || state.reclaimOpen ? state.code : '',
       error: state.error,
       busy: state.busy,
       toast: state.toast,
@@ -2235,11 +2406,21 @@
       }
       if (action === 'change-room-code') {
         state.inviteJoin = false;
+        state.reclaimOpen = false;
+        state.reclaimPlayers = [];
         state.joinOpen = true;
         state.error = '';
         setUrl(gameUrl(state.gameId), true);
         render();
         document.getElementById('room-code')?.focus();
+      }
+      if (action === 'claim-player') {
+        const playerId = actionBtn.getAttribute('data-player-id');
+        if (playerId) claimPlayer(playerId);
+      }
+      if (action === 'boot-player') {
+        const playerId = actionBtn.getAttribute('data-player-id');
+        if (playerId) bootPlayer(playerId);
       }
       if (action === 'back') {
         state.screen = 'picker';
@@ -2281,6 +2462,10 @@
       }
       if (action === 'settings-howto') {
         state.settingsTab = 'howto';
+        render();
+      }
+      if (action === 'settings-players') {
+        state.settingsTab = 'players';
         render();
       }
       if (action === 'settings-game') {
@@ -2378,32 +2563,43 @@
     bind();
     const params = new URLSearchParams(location.search);
     const joinCode = (params.get('join') || params.get('room') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
-    if (joinCode.length === 4) {
-      state.code = joinCode;
-      state.joinOpen = true;
-      state.inviteJoin = true;
-      if (parsePath().screen === 'picker') {
-        setUrl(gameUrl(GAMES[0].id, joinCode), true);
-      }
-    }
     applyRoute();
 
-    const saved = loadSession();
-    if (saved?.code && saved?.token && saved?.role) {
-      try {
-        const data = await api('GET', null, { code: saved.code, token: saved.token, afterMoo: '0' });
-        if (data.room.role === 'host' || data.room.role === 'player') {
-          state.token = saved.token;
-          const seenMoos = data.room.moos || [];
-          state.lastMooId = seenMoos.reduce((max, moo) => Math.max(max, moo.id), 0);
-          applyRoom({ ...data.room, moos: [] });
-          setUrl(gameUrl(state.gameId, data.room.code), true);
-          startPoll();
-          render();
-          return;
+    if (joinCode.length === 4) {
+      state.code = joinCode;
+      if (parsePath().screen === 'picker') {
+        setUrl(gameUrl(GAMES[0].id, joinCode), true);
+        state.gameId = GAMES[0].id;
+      }
+      const roomToken = loadTokenForRoom(joinCode);
+      if (roomToken) {
+        try {
+          if (await resumeRoom(joinCode, roomToken)) return;
+        } catch {
+          clearSession(joinCode);
         }
-      } catch {
-        clearSession(saved.code);
+      }
+      state.inviteJoin = true;
+      if (await openReclaimForCode(joinCode)) {
+        render();
+        return;
+      }
+      if (state.joinOpen) {
+        render();
+        return;
+      }
+    }
+
+    const saved = loadSession();
+    if (saved?.code && saved?.token) {
+      const resumeCode = joinCode.length === 4 ? joinCode : saved.code;
+      const token = joinCode.length === 4 ? (loadTokenForRoom(joinCode) || saved.token) : saved.token;
+      if (resumeCode.length === 4 && token) {
+        try {
+          if (await resumeRoom(resumeCode, token)) return;
+        } catch {
+          clearSession(resumeCode);
+        }
       }
     }
     render();

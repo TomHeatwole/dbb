@@ -3,7 +3,7 @@
  * Combined onto /api/auth via ?games=1 so Hobby stays under the function cap.
  *
  * GET  /api/games?code=ABCD&token=...&afterMoo=0
- * POST /api/games { action: 'create'|'join'|'leave'|'start'|'answer'|'moo'|'again'
+ * POST /api/games { action: 'create'|'join'|'leave'|'boot'|'peek'|'claim'|'start'|...
  *   |'skip'|'veto'|'vetoResolve'|'dispute'|'override'|'resume'|'cancel'|'editScores'|'editRound'|'setOptions', ... }
  */
 
@@ -804,6 +804,119 @@ async function handleJoin(req, res, sql) {
   return json(res, 200, { ...snap, playerToken, playerId: id });
 }
 
+async function hostPlayerIdFor(sql, room) {
+  const hostRows = await sql`
+    SELECT id FROM party_players
+    WHERE room_code = ${room.code} AND player_token = ${room.host_token}
+    LIMIT 1
+  `;
+  return hostRows[0]?.id || null;
+}
+
+async function removePlayerFromRoom(sql, code, room, playerId) {
+  await sql`DELETE FROM party_answers WHERE room_code = ${code} AND player_id = ${playerId}`;
+  await sql`
+    DELETE FROM party_moos
+    WHERE room_code = ${code}
+      AND (from_player_id = ${playerId} OR target_player_id = ${playerId})
+  `;
+  await sql`DELETE FROM party_players WHERE room_code = ${code} AND id = ${playerId}`;
+
+  const game = parseState(room);
+  if (!game) return;
+  let next = { ...game };
+  let dirty = false;
+  if (Array.isArray(game.vetoIds) && game.vetoIds.includes(playerId)) {
+    next.vetoIds = game.vetoIds.filter((id) => id !== playerId);
+    dirty = true;
+  }
+  if (game.madCowId === playerId) {
+    next.madCowId = null;
+    dirty = true;
+    await sql`UPDATE party_players SET is_pink = false WHERE room_code = ${code}`;
+  }
+  if (dirty) {
+    await saveRoomState(sql, code, room.status === 'lobby' ? 'lobby' : (game.phase || room.status), next);
+  }
+}
+
+async function handleBoot(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can boot someone' });
+
+  const playerId = String(body.playerId || '');
+  if (!playerId) return json(res, 400, { error: 'Pick a player' });
+
+  const hostId = await hostPlayerIdFor(sql, gate.room);
+  if (playerId === hostId) return json(res, 400, { error: 'You cannot boot yourself' });
+
+  const players = await loadPlayers(sql, gate.code);
+  if (!players.some((p) => p.id === playerId)) {
+    return json(res, 404, { error: 'That cow already left' });
+  }
+
+  await removePlayerFromRoom(sql, gate.code, gate.room, playerId);
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handlePeek(req, res, sql) {
+  const body = readBody(req);
+  const code = normalizeCode(body.code);
+  if (code.length !== CODE_LEN) return json(res, 400, { error: 'Enter a 4-letter room code' });
+
+  await prune(sql);
+  const room = await loadRoom(sql, code);
+  if (!room) return json(res, 404, { error: 'No room with that code' });
+
+  const players = await loadPlayers(sql, code);
+  const hostId = await hostPlayerIdFor(sql, room);
+  const game = parseState(room);
+  const phase = room.status === 'lobby' ? 'lobby' : (game?.phase || room.status);
+
+  return json(res, 200, {
+    code: room.code,
+    gameId: room.game_id,
+    status: room.status,
+    phase,
+    players: players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      isHost: p.id === hostId,
+    })),
+  });
+}
+
+async function handleClaim(req, res, sql) {
+  const body = readBody(req);
+  const code = normalizeCode(body.code);
+  const playerId = String(body.playerId || '');
+  if (code.length !== CODE_LEN) return json(res, 400, { error: 'Enter a 4-letter room code' });
+  if (!playerId) return json(res, 400, { error: 'Pick who you are' });
+
+  await prune(sql);
+  const room = await loadRoom(sql, code);
+  if (!room) return json(res, 404, { error: 'No room with that code' });
+
+  const players = await loadPlayers(sql, code);
+  const player = players.find((p) => p.id === playerId);
+  if (!player) return json(res, 404, { error: 'That name is not in this herd anymore' });
+
+  const newToken = randomToken();
+  await sql`
+    UPDATE party_players
+    SET player_token = ${newToken},
+        last_seen_at = now()
+    WHERE id = ${playerId} AND room_code = ${code}
+  `;
+
+  const nextRoom = await loadRoom(sql, code);
+  const snap = await snapshot(sql, nextRoom, newToken, 0);
+  return json(res, 200, { ...snap, playerToken: newToken, playerId });
+}
+
 async function handleLeave(req, res, sql) {
   const body = readBody(req);
   const code = normalizeCode(body.code);
@@ -1364,6 +1477,9 @@ export default async function gamesHandler(req, res) {
       if (action === 'create') return await handleCreate(req, res, sql);
       if (action === 'join') return await handleJoin(req, res, sql);
       if (action === 'leave') return await handleLeave(req, res, sql);
+      if (action === 'boot') return await handleBoot(req, res, sql);
+      if (action === 'peek') return await handlePeek(req, res, sql);
+      if (action === 'claim') return await handleClaim(req, res, sql);
       if (action === 'start') return await handleStart(req, res, sql);
       if (action === 'answer') return await handleAnswer(req, res, sql);
       if (action === 'moo') return await handleMoo(req, res, sql);
