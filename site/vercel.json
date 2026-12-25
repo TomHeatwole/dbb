@@ -25,6 +25,10 @@
     },
     "api/render.js": {
       "includeFiles": "api/_spa-template.html,routeMeta.json"
+    },
+    "api/auth.mjs": {
+      "maxDuration": 60,
+      "includeFiles": "lib/games.mjs,lib/herdJudge.mjs,lib/herdScore.mjs,lib/herd-prompts.json,lib/db.mjs,lib/me.mjs,lib/onboard.mjs,lib/playoffHprojCacheApi.mjs,lib/authServer.mjs"
     }
   },
   "rewrites": [
@@ -37,6 +41,11 @@
     { "source": "/api/kalshi-sop", "destination": "/api/fanduel-sop?source=kalshi" },
     { "source": "/api/me", "destination": "/api/auth" },
     { "source": "/api/onboard", "destination": "/api/auth" },
+    { "source": "/api/games", "destination": "/api/auth?games=1" },
+    { "source": "/games", "destination": "/games/index.html" },
+    { "source": "/games/", "destination": "/games/index.html" },
+    { "source": "/games/herd", "destination": "/games/index.html" },
+    { "source": "/games/herd/", "destination": "/games/index.html" },
     { "source": "/api/playoff-hproj", "destination": "/api/auth?playoffHproj=1" },
     { "source": "/api/track-drives", "destination": "/api/ncaaf-drives?track=1" },
     { "source": "/api/track-sop2", "destination": "/api/fanduel-sop?soccer=all&track=1" },

@@ -3,11 +3,19 @@
 // never swallowed. When port 3001 is down, return JSON instead of the
 // webpack-dev-server "Proxy error: ..." plaintext that breaks res.json().
 
+const path = require('path');
 const { createProxyMiddleware } = require('http-proxy-middleware');
 
 const API_TARGET = 'http://127.0.0.1:3001';
 
 module.exports = function setupProxy(app) {
+  // Standalone /games UI lives in public/games and must not fall through to the
+  // Hwang Dynasty SPA. CRA serves /games/index.html, but /games itself needs this.
+  app.get(['/games', '/games/', '/games/:gameId', '/games/:gameId/'], (req, res, next) => {
+    if (req.params.gameId && /\./.test(req.params.gameId)) return next();
+    res.sendFile(path.join(__dirname, '..', 'public', 'games', 'index.html'));
+  });
+
   app.use(
     '/api',
     createProxyMiddleware({
