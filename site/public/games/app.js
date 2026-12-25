@@ -40,6 +40,7 @@
     chatSeenId: 0,
     chatBusy: false,
     chatRoom: '',
+    lastChatBubbleId: 0,
     overrideOpen: false,
     manualJudge: false,
     overrideGroups: {},
@@ -60,6 +61,7 @@
   let lastRenderKey = '';
   let lastOverlayKey = '';
   let audioCtx = null;
+  let pendingChatBubbles = [];
 
   function gameById(id) {
     return GAMES.find((game) => game.id === id) || null;
@@ -221,6 +223,56 @@
     window.setTimeout(() => {
       bubble.remove();
     }, 1900);
+  }
+
+  function spawnChatBubble(msg) {
+    const layer = ensureMooLayer();
+    if (!layer || !msg?.playerId) return;
+    const card = document.querySelector(`.cow-card[data-player-id="${cssEscapeId(msg.playerId)}"]`);
+    layer.querySelectorAll(`.chat-bubble[data-player-id="${cssEscapeId(msg.playerId)}"]`).forEach((el) => el.remove());
+    const bubble = document.createElement('div');
+    bubble.className = 'chat-bubble';
+    bubble.dataset.playerId = msg.playerId;
+    bubble.innerHTML = `<span class="chat-bubble-text">${escapeHtml(msg.body || '')}</span>`;
+    layer.appendChild(bubble);
+
+    const placeBubble = () => {
+      if (card && card.isConnected) {
+        const rect = card.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          bubble.style.left = `${rect.left + rect.width / 2}px`;
+          bubble.style.top = `${rect.top}px`;
+          return;
+        }
+      }
+      bubble.style.left = '50%';
+      bubble.style.top = '72%';
+    };
+
+    placeBubble();
+    requestAnimationFrame(placeBubble);
+
+    window.setTimeout(() => {
+      bubble.remove();
+    }, 3400);
+  }
+
+  function queueIncomingChatBubbles(room) {
+    const chat = room?.chat || [];
+    const fresh = chat
+      .filter((msg) => Number(msg.id) > Number(state.lastChatBubbleId || 0))
+      .sort((a, b) => Number(a.id) - Number(b.id));
+    if (!fresh.length) return;
+    state.lastChatBubbleId = Number(fresh[fresh.length - 1].id) || state.lastChatBubbleId;
+    pendingChatBubbles.push(...fresh);
+  }
+
+  function flushChatBubbles() {
+    if (!pendingChatBubbles.length) return;
+    const batch = pendingChatBubbles.splice(0, pendingChatBubbles.length);
+    batch.forEach((msg, index) => {
+      window.setTimeout(() => spawnChatBubble(msg), index * 220);
+    });
   }
 
   function playIncomingMoos(moos) {
@@ -600,9 +652,12 @@
       state.chatOpen = false;
       state.chatDraft = '';
       state.chatSeenId = latestChatId;
+      state.lastChatBubbleId = latestChatId;
+      pendingChatBubbles = [];
     } else if (state.chatOpen) {
       state.chatSeenId = latestChatId;
     }
+    queueIncomingChatBubbles(room);
 
     const me = youPlayer();
     document.body.classList.toggle('is-mad-cow', madCowVisible());
@@ -637,10 +692,12 @@
       if (room.phase !== 'reveal') state.judgingStartedAt = 0;
     }
     if (room.phase === 'answering' && (prevPhase !== 'answering' || room.prompt !== prevPrompt)) {
-      state.answerDraft = '';
+      state.answerDraft = room.you?.answer || '';
       state.overrideOpen = false;
       state.manualJudge = false;
       state._mergeRound = null;
+    } else if (room.phase === 'answering' && document.activeElement?.id !== 'herd-answer' && room.you?.answer) {
+      state.answerDraft = room.you.answer;
     }
     if (room.phase === 'lobby') {
       state.overrideOpen = false;
@@ -1108,7 +1165,7 @@
         <p class="howto-tagline">Herd mentality wins — but only if you’re <em>not</em> the Mad Cow.</p>
         <ol class="howto-steps">
           <li><strong>Gather the herd.</strong> You need at least 3 players. The host plays too.</li>
-          <li><strong>Answer the question.</strong> Each round, everyone types an answer on their own phone. No peeking.</li>
+          <li><strong>Answer the question.</strong> Each round, everyone types an answer on their own phone. No peeking. You can change it until the last cow answers.</li>
           <li><strong>Find the biggest group.</strong> We bucket answers that mean the same thing. The largest bucket scores <strong>+1 point</strong> each (ties and “everyone matched” rounds score nobody).</li>
           <li><strong>Mad Cow.</strong> If you’re the only one who didn’t match anyone, you become the <strong>Mad Cow</strong> (pink cow). Mad Cows can’t win until someone else takes the role.</li>
           <li><strong>Win the pasture.</strong> First to <strong>${playTo}</strong> points wins (host picks the target in the lobby).</li>
@@ -1160,9 +1217,9 @@
       <div class="herd-boot-list">
         ${players.map((p) => `
           <div class="herd-boot-row">
-            <span>${escapeHtml(p.name)}</span>
+            <span class="herd-boot-name">${escapeHtml(p.name)}</span>
             <button
-              class="btn-ghost boot-player-btn"
+              class="boot-player-btn"
               data-action="boot-player"
               data-player-id="${escapeAttr(p.id)}"
               type="button"
@@ -1348,6 +1405,10 @@
         h2.textContent = `${players.length} in the herd`;
       }
     });
+    const bootPanel = app.querySelector('.host-boot-panel');
+    if (bootPanel) {
+      bootPanel.innerHTML = `<h3>Players</h3>${renderHostBootList()}`;
+    }
     const startBtn = app.querySelector('[data-action="start"]');
     if (startBtn && state.screen === 'host') {
       const canStart = players.length >= 3;
@@ -1376,10 +1437,8 @@
     if (a.screen !== b.screen || a.busy !== b.busy || a.error !== b.error) return false;
     if (!a.room || !b.room || a.room.phase !== b.room.phase) return false;
     if (roomBodyKey(a.room) !== roomBodyKey(b.room)) return false;
-    if (b.room.phase === 'answering') {
-      const me = youPlayer();
-      const hasForm = Boolean(app.querySelector('[data-form="answer"]'));
-      if (Boolean(me?.answered) === hasForm) return false;
+    if (b.room.phase === 'answering' && !app.querySelector('[data-form="answer"]')) {
+      return false;
     }
     return JSON.stringify(a.room.players) !== JSON.stringify(b.room.players);
   }
@@ -1561,16 +1620,12 @@
         <h1 class="prompt">${escapeHtml(room.prompt)}</h1>
       </header>
       <section class="panel">
-        ${iAnswered ? `
-          <h2>Locked in</h2>
-          <p class="lede">Waiting on the rest of the herd.</p>
-        ` : `
-          <form class="join-box" data-form="answer">
-            <label for="herd-answer">Your answer</label>
-            <input id="herd-answer" class="name-input" type="text" maxlength="40" autocomplete="off" value="${escapeAttr(state.answerDraft)}" />
-            <button class="btn-host" type="submit" ${state.busy ? 'disabled' : ''}>Send it</button>
-          </form>
-        `}
+        <form class="join-box" data-form="answer">
+          <label for="herd-answer">Your answer</label>
+          <input id="herd-answer" class="name-input" type="text" maxlength="40" autocomplete="off" value="${escapeAttr(state.answerDraft)}" />
+          <button class="btn-host" type="submit" ${state.busy ? 'disabled' : ''}>${iAnswered ? 'Update' : 'Send it'}</button>
+        </form>
+        ${iAnswered ? '<p class="lede">Waiting on the rest of the herd. You can still change your answer.</p>' : ''}
         ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ''}
         ${renderAnsweredList()}
         ${canMoo ? `
@@ -2423,6 +2478,12 @@
     });
   }
 
+  function answeringPromptIsStale() {
+    if (state.screen !== 'game' || state.room?.phase !== 'answering') return false;
+    const promptEl = app.querySelector('h1.prompt');
+    return !promptEl || promptEl.textContent !== String(state.room.prompt || '');
+  }
+
   function render() {
     const active = document.activeElement;
     const typing = active && active.id === 'herd-answer';
@@ -2433,16 +2494,19 @@
       || active.classList?.contains('mad-select')
     );
     const key = renderKey();
-    if (editingSheet && (state.settingsOpen || state.overrideOpen)) {
+    const promptChanged = answeringPromptIsStale();
+    if (!promptChanged && editingSheet && (state.settingsOpen || state.overrideOpen)) {
       lastRenderKey = key;
+      flushChatBubbles();
       return;
     }
-    if (typingChat && state.chatOpen) {
+    if (!promptChanged && typingChat && state.chatOpen) {
       patchChatUi();
       lastRenderKey = key;
+      flushChatBubbles();
       return;
     }
-    if (typing && state.room?.phase === 'answering' && !youPlayer()?.answered) {
+    if (!promptChanged && typing && state.room?.phase === 'answering') {
       const list = app.querySelector('.answer-status');
       if (list) list.outerHTML = renderAnsweredList();
       const waiting = waitingPlayers();
@@ -2459,6 +2523,7 @@
       }
       mountVetoHostPrompt();
       lastRenderKey = key;
+      flushChatBubbles();
       return;
     }
     if (isJudgingFlowPhase()) {
@@ -2483,6 +2548,7 @@
         toast.textContent = state.toast;
         app.appendChild(toast);
       }
+      flushChatBubbles();
       return;
     }
 
@@ -2497,10 +2563,14 @@
         toast.textContent = state.toast;
         app.appendChild(toast);
       }
+      flushChatBubbles();
       return;
     }
 
-    if (key === lastRenderKey) return;
+    if (key === lastRenderKey) {
+      flushChatBubbles();
+      return;
+    }
     lastRenderKey = key;
     state._herdKey = '';
 
@@ -2522,8 +2592,12 @@
     if (state.screen === 'menu' && state.inviteJoin) {
       document.getElementById('player-name')?.focus();
     }
+    if (typing && state.room?.phase === 'answering') {
+      document.getElementById('herd-answer')?.focus();
+    }
 
     syncHerdViews();
+    flushChatBubbles();
   }
 
   function bind() {
@@ -2777,6 +2851,18 @@
       applyRoute();
       render();
     });
+
+    const clearMooPress = () => {
+      document.querySelectorAll('.btn-moo.is-pressed').forEach((btn) => btn.classList.remove('is-pressed'));
+    };
+    document.addEventListener('pointerdown', (event) => {
+      const btn = event.target.closest?.('.btn-moo');
+      if (!btn || btn.disabled) return;
+      clearMooPress();
+      btn.classList.add('is-pressed');
+    });
+    document.addEventListener('pointerup', clearMooPress);
+    document.addEventListener('pointercancel', clearMooPress);
   }
 
   async function boot() {

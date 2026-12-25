@@ -591,6 +591,15 @@ h1.prompt {
   background: #ff8fb8;
   color: #1b2416;
   box-shadow: 0 5px 0 #c4537d;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn-moo:active,
+.btn-moo.is-pressed {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 #c4537d;
+  background: #f57aa8;
 }
 
 .moo-bubbles-layer {
@@ -681,6 +690,81 @@ h1.prompt {
   100% {
     opacity: 0;
     transform: translate(-50%, -140%) scale(0.96);
+  }
+}
+
+.chat-bubble {
+  position: fixed;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 11px 8px;
+  background: #fffaf0;
+  border: 2px solid #1b2416;
+  border-radius: 14px;
+  box-shadow: 0 4px 0 #1b2416;
+  animation: chat-bubble-rise 3.2s ease-out forwards;
+  max-width: min(180px, 46vw);
+  text-align: center;
+}
+
+.chat-bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  transform: translateX(-50%);
+  border-width: 9px 7px 0;
+  border-style: solid;
+  border-color: #1b2416 transparent transparent;
+}
+
+.chat-bubble::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  transform: translateX(-50%);
+  border-width: 7px 5px 0;
+  border-style: solid;
+  border-color: #fffaf0 transparent transparent;
+  z-index: 1;
+}
+
+.chat-bubble-text {
+  font-family: Nunito, "Trebuchet MS", sans-serif;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #1b2416;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+@keyframes chat-bubble-rise {
+  0% {
+    opacity: 0;
+    margin-top: 6px;
+    transform: translate(-50%, -70%) scale(0.75);
+  }
+  10% {
+    opacity: 1;
+    margin-top: 0;
+    transform: translate(-50%, -100%) scale(1.04);
+  }
+  78% {
+    opacity: 1;
+    transform: translate(-50%, -112%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -128%) scale(0.96);
   }
 }
 
@@ -1132,19 +1216,36 @@ h1.prompt {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 10px;
+  padding: 8px 10px 8px 14px;
   border: 3px solid #1b2416;
   border-radius: 14px;
   background: #fff6e4;
+  color: #1b2416;
   font-weight: 800;
+}
+
+.herd-boot-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #1b2416;
+  font-size: 18px;
 }
 
 .boot-player-btn {
   flex: 0 0 auto;
-  font-size: 14px !important;
-  padding: 6px 10px !important;
-  color: #9b1c1c;
-  border-color: #9b1c1c !important;
+  background: #9b1c1c;
+  color: #fff6e4;
+  border-color: #6f1212;
+  font-size: 16px;
+  padding: 7px 14px;
+  box-shadow: 0 3px 0 #6f1212;
+}
+
+.boot-player-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #6f1212;
 }
 
 .reclaim-name-btn {

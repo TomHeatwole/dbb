@@ -303,14 +303,24 @@ async function loadBanned(sql) {
   return { idx, text };
 }
 
+function isUnderratedPrompt(idx) {
+  return /^most underrated\b/i.test(String(PROMPTS[idx] || ''));
+}
+
 function pickPrompt(used, banned) {
   const bannedIdx = banned?.idx instanceof Set ? banned.idx : new Set(banned || []);
   const bannedText = banned?.text instanceof Set ? banned.text : new Set();
   const taken = new Set([...(used || []), ...bannedIdx]);
   const blocked = (idx) => taken.has(idx) || bannedText.has(String(PROMPTS[idx] || '').toLowerCase());
-  for (let i = 0; i < 80; i += 1) {
+  const recentUnderrated = (used || []).slice(-6).some((idx) => isUnderratedPrompt(idx));
+  const deprioritizeUnderrated = (idx) => {
+    if (!isUnderratedPrompt(idx)) return false;
+    if (recentUnderrated) return true;
+    return crypto.randomInt(0, 4) !== 0;
+  };
+  for (let i = 0; i < 120; i += 1) {
     const idx = crypto.randomInt(0, PROMPTS.length);
-    if (!blocked(idx)) return { idx, prompt: PROMPTS[idx] };
+    if (!blocked(idx) && !deprioritizeUnderrated(idx)) return { idx, prompt: PROMPTS[idx] };
   }
   for (let idx = 0; idx < PROMPTS.length; idx += 1) {
     if (!blocked(idx)) return { idx, prompt: PROMPTS[idx] };
@@ -707,8 +717,9 @@ async function snapshot(sql, room, token, afterMoo) {
     await sql`UPDATE party_rooms SET updated_at = now() WHERE code = ${current.code}`;
   }
 
-  const answeredIds = await answeredIdsFor(sql, current);
   const game = parseState(current);
+  const answerRows = game?.round ? await loadAnswers(sql, current.code, game.round) : [];
+  const answeredIds = new Set(answerRows.map((row) => row.player_id));
   const phase = current.status === 'lobby' ? 'lobby' : (game?.phase || current.status);
   let judgingAnswers = null;
   if (phase === 'judging' && game?.round) {
@@ -754,7 +765,14 @@ async function snapshot(sql, room, token, afterMoo) {
       hostPlayerId,
       public: {
         role: ident.role,
-        you: ident.you,
+        you: ident.you
+          ? {
+            ...ident.you,
+            answer: phase === 'answering'
+              ? (answerRows.find((row) => row.player_id === ident.you.id)?.answer || '')
+              : undefined,
+          }
+          : null,
         vetoed,
         vetoCount: ident.role === 'host' ? vetoIds.length : 0,
         moos: moos.map((row) => ({ id: Number(row.id), fromPlayerId: row.from_player_id })),

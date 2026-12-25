@@ -455,12 +455,7 @@ const CLASSICS = [
   'Most overrated holiday',
   'Most overrated superhero',
   'Most overrated vegetable',
-  'Most underrated pizza topping',
-  'Most underrated ice cream flavor',
-  'Most underrated vegetable',
-  'Most underrated candy',
   'Most underrated board game',
-  'Most underrated Disney movie',
   'The first pizza topping that comes to mind',
   'The first ice cream flavor that comes to mind',
   'The first dog breed that comes to mind',
@@ -787,7 +782,6 @@ const SOMETHING = [
 const FOOD_FRAMES = [
   (x) => `Best ${x}`,
   (x) => `Worst ${x}`,
-  (x) => `Most underrated ${x}`,
   (x) => `Most overrated ${x}`,
   (x) => `The first ${x} that comes to mind`,
   (x) => `Weirdest ${x}`,
@@ -796,7 +790,6 @@ const FOOD_FRAMES = [
 const THING_FRAMES = [
   (x) => `Best ${x}`,
   (x) => `Worst ${x}`,
-  (x) => `Most underrated ${x}`,
   (x) => `Most overrated ${x}`,
   (x) => `The first ${x} that comes to mind`,
 ];
@@ -986,7 +979,6 @@ function build() {
     for (const item of items) {
       add(`Best ${cuisine} ${item}`);
       add(`Worst ${cuisine} ${item}`);
-      add(`Most underrated ${cuisine} ${item}`);
       add(`Most overrated ${cuisine} ${item}`);
       add(`The most famous ${cuisine} ${item}`);
       add(`A classic ${cuisine} ${item}`);
@@ -1771,7 +1763,7 @@ function build() {
     'Best chip dip',
     'Best chip flavor for a party',
     'Best chip flavor that is too spicy',
-    'Best chip flavor that is underrated',
+    'Best chip flavor people sleep on',
     'Best chip flavor from childhood',
     'Best chip brand',
     'Best chip bag snack besides chips',
@@ -1948,15 +1940,16 @@ function build() {
   let i = 0;
   while (out.length < 10000 && i < 20000) {
     const topic = moreTopics[i % moreTopics.length];
-    const n = i % 6;
-    const prompt = [
+    const standard = [
       `Name ${/^[aeiou]/i.test(topic) ? 'an' : 'a'} ${topic}`,
       `Best ${topic}`,
       `Worst ${topic}`,
       `The first ${topic} that comes to mind`,
-      `Most underrated ${topic}`,
       `Most overrated ${topic}`,
-    ][n];
+      `Weirdest ${topic}`,
+    ];
+    // ~1/24 of filler prompts use “underrated”; the rest rotate through standard frames.
+    const prompt = (i % 24 === 23) ? `Most underrated ${topic}` : standard[i % standard.length];
     add(prompt);
     i += 1;
   }
