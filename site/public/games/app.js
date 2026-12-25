@@ -12,6 +12,7 @@
 
   const app = document.getElementById('app');
   const overlayRoot = document.getElementById('game-overlay');
+  const mooLayer = document.getElementById('moo-bubbles');
   const state = {
     screen: 'picker',
     gameId: null,
@@ -160,6 +161,72 @@
     unlockAudio();
     tone({ freq: 180, dur: long ? 0.7 : 0.38, type: 'sawtooth', gain: 0.07, slide: -70 });
     setTimeout(() => tone({ freq: 140, dur: long ? 0.55 : 0.28, type: 'sawtooth', gain: 0.06, slide: -40 }), long ? 280 : 160);
+  }
+
+  function cssEscapeId(value) {
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      return CSS.escape(String(value));
+    }
+    return String(value).replace(/["\\]/g, '\\$&');
+  }
+
+  function playerById(id) {
+    return (state.room?.players || []).find((p) => p.id === id) || null;
+  }
+
+  function ensureMooLayer() {
+    return mooLayer || document.getElementById('moo-bubbles');
+  }
+
+  function spawnMooBubble(fromPlayerId) {
+    const layer = ensureMooLayer();
+    if (!layer || !fromPlayerId) return;
+    const from = playerById(fromPlayerId);
+    const card = document.querySelector(`.cow-card[data-player-id="${cssEscapeId(fromPlayerId)}"]`);
+    const bubble = document.createElement('div');
+    bubble.className = 'moo-bubble';
+    bubble.innerHTML = from
+      ? `<span class="moo-bubble-name">${escapeHtml(from.name)}</span><span class="moo-bubble-text">Moo!</span>`
+      : '<span class="moo-bubble-text">Moo!</span>';
+    layer.appendChild(bubble);
+
+    const placeBubble = () => {
+      if (card) {
+        const rect = card.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          bubble.style.left = `${rect.left + rect.width / 2}px`;
+          bubble.style.top = `${rect.top}px`;
+          card.classList.remove('is-moo-pulse');
+          void card.offsetWidth;
+          card.classList.add('is-moo-pulse');
+          window.setTimeout(() => card.classList.remove('is-moo-pulse'), 500);
+          return;
+        }
+      }
+      bubble.style.left = '50%';
+      bubble.style.top = '72%';
+    };
+
+    placeBubble();
+    requestAnimationFrame(placeBubble);
+
+    window.setTimeout(() => {
+      bubble.remove();
+    }, 1900);
+  }
+
+  function playIncomingMoos(moos) {
+    const fresh = (moos || [])
+      .filter((moo) => moo.id > state.lastMooId)
+      .sort((a, b) => a.id - b.id);
+    if (!fresh.length) return;
+    state.lastMooId = fresh[fresh.length - 1].id;
+    fresh.forEach((moo, index) => {
+      window.setTimeout(() => {
+        playMoo(false);
+        spawnMooBubble(moo.fromPlayerId);
+      }, index * 200);
+    });
   }
 
   function playDing() {
@@ -509,13 +576,7 @@
       state.lastMadCowId = me.id;
     }
 
-    (room.moos || []).forEach((moo) => {
-      if (moo.id > state.lastMooId) {
-        state.lastMooId = moo.id;
-        playMoo(false);
-        setToast('Moooo!');
-      }
-    });
+    playIncomingMoos(room.moos);
 
     if (room.phase === 'reveal' && prevPhase !== 'reveal') {
       state._revealFrame = '';

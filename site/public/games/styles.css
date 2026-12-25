@@ -587,6 +587,107 @@ h1.prompt {
   box-shadow: 0 5px 0 #c4537d;
 }
 
+.moo-bubbles-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  overflow: visible;
+}
+
+.moo-bubble {
+  position: fixed;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 5px 10px 7px;
+  background: #fffaf0;
+  border: 2px solid #1b2416;
+  border-radius: 14px;
+  box-shadow: 0 4px 0 #1b2416;
+  animation: moo-bubble-rise 1.75s ease-out forwards;
+  max-width: min(120px, 28vw);
+  text-align: center;
+}
+
+.moo-bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  transform: translateX(-50%);
+  border-width: 9px 7px 0;
+  border-style: solid;
+  border-color: #1b2416 transparent transparent;
+}
+
+.moo-bubble::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  transform: translateX(-50%);
+  border-width: 7px 5px 0;
+  border-style: solid;
+  border-color: #fffaf0 transparent transparent;
+  z-index: 1;
+}
+
+.moo-bubble-name {
+  font-family: Nunito, "Trebuchet MS", sans-serif;
+  font-size: 9px;
+  font-weight: 800;
+  color: #5d6b58;
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.moo-bubble-text {
+  font-family: "Lilita One", Impact, sans-serif;
+  font-size: 16px;
+  line-height: 1;
+  color: #1b2416;
+  letter-spacing: 0.04em;
+}
+
+@keyframes moo-bubble-rise {
+  0% {
+    opacity: 0;
+    margin-top: 6px;
+    transform: translate(-50%, -70%) scale(0.75);
+  }
+  14% {
+    opacity: 1;
+    margin-top: 0;
+    transform: translate(-50%, -100%) scale(1.04);
+  }
+  72% {
+    opacity: 1;
+    transform: translate(-50%, -118%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -140%) scale(0.96);
+  }
+}
+
+.cow-card.is-moo-pulse {
+  animation: moo-cow-wiggle 0.48s ease-in-out;
+}
+
+@keyframes moo-cow-wiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-7deg); }
+  75% { transform: rotate(7deg); }
+}
+
 .hurry {
   margin-top: 12px;
   text-align: center;
