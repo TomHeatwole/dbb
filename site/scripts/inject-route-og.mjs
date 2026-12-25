@@ -95,6 +95,14 @@ function htmlPathForRoute(routePath) {
   return path.join(buildDir, trimmed.slice(1), 'index.html');
 }
 
+const gamesBuildDir = path.join(buildDir, 'games');
+
+function isPartyGamesArtifact(dest) {
+  const resolved = path.resolve(dest);
+  return resolved === path.resolve(gamesBuildDir)
+    || resolved.startsWith(`${path.resolve(gamesBuildDir)}${path.sep}`);
+}
+
 if (!fs.existsSync(templatePath)) {
   throw new Error(`SPA template missing: ${templatePath}`);
 }
@@ -114,6 +122,9 @@ for (const [routePath, meta] of Object.entries(routeMeta)) {
   if (!meta || typeof meta !== 'object') continue;
 
   const dest = htmlPathForRoute(routePath);
+  if (isPartyGamesArtifact(dest)) {
+    continue;
+  }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(
     dest,
@@ -130,4 +141,10 @@ for (const [routePath, meta] of Object.entries(routeMeta)) {
 console.log(`Injected OG tags for ${written.length} routes:`);
 for (const line of written) {
   console.log(`  ${line}`);
+}
+
+const gamesSrc = path.join(root, 'public', 'games');
+if (fs.existsSync(gamesSrc)) {
+  fs.cpSync(gamesSrc, gamesBuildDir, { recursive: true });
+  console.log(`Refreshed ${path.relative(root, gamesBuildDir)} from public/games`);
 }
