@@ -273,6 +273,8 @@ const statements = [
   `ALTER TABLE party_rooms ADD COLUMN IF NOT EXISTS game_state JSONB`,
   `ALTER TABLE party_players ADD COLUMN IF NOT EXISTS score INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE party_players ADD COLUMN IF NOT EXISTS is_pink BOOLEAN NOT NULL DEFAULT false`,
+  `ALTER TABLE party_players ADD COLUMN IF NOT EXISTS cow_look JSONB NOT NULL DEFAULT '{"color":0,"hair":0,"glasses":0}'::jsonb`,
+  `ALTER TABLE party_players ADD COLUMN IF NOT EXISTS is_bot BOOLEAN NOT NULL DEFAULT false`,
   `CREATE TABLE IF NOT EXISTS party_answers (
     room_code    TEXT NOT NULL REFERENCES party_rooms(code) ON DELETE CASCADE,
     round_n      INTEGER NOT NULL,

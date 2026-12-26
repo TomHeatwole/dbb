@@ -927,6 +927,12 @@ const REJECT = [
   /mug slogan/i,
   /tote bag/i,
   /T-shirt slogan/i,
+  /\b(season|month|day of the week|holiday|chore|job) everyone knows\b/i,
+  /\b(season|month) from childhood\b/i,
+  /^A classic season$/i,
+  /^The most famous season$/i,
+  /^A popular season$/i,
+  /^The most popular season$/i,
 ];
 
 function clean(text) {
@@ -1850,9 +1856,12 @@ function build() {
     'sound', 'smell', 'weather', 'superpower', 'job', 'chore', 'hobby', 'invention',
     'phone feature', 'vacation spot', 'animal sound',
   ]);
+  const VAGUE_META_TOPICS = new Set([
+    'season', 'month', 'day of the week', 'holiday', 'chore', 'job',
+  ]);
   const moreTopics = [
     ...FOOD,
-    ...THINGS_CLEAN.filter((topic) => !ABSTRACT.has(topic)),
+    ...THINGS_CLEAN.filter((topic) => !ABSTRACT.has(topic) && !VAGUE_META_TOPICS.has(topic)),
     ...BRANDS.filter((topic) => !/beer|wine|cocktail/.test(topic)),
     ...NAME_A,
   ];

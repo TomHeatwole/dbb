@@ -3,14 +3,26 @@
  * Combined onto /api/auth via ?games=1 so Hobby stays under the function cap.
  *
  * GET  /api/games?code=ABCD&token=...&afterMoo=0
+ * GET  /api/games?testAccess=1  (Bearer JWT; admin only sees Test Mode)
  * POST /api/games { action: 'create'|'join'|'leave'|'boot'|'peek'|'claim'|'start'|...
- *   |'skip'|'veto'|'vetoResolve'|'dispute'|'override'|'manualJudge'|'resume'|'cancel'|'editScores'|'editRound'|'setOptions'|'chat', ... }
+ *   |'skip'|'veto'|'vetoResolve'|'dispute'|'override'|'manualJudge'|'nextQuestion'|'resume'|'cancel'|'exitTest'
+ *   |'requestLateJoin'|'lateJoinStatus'|'cancelLateJoin'|'approveLateJoin'|'denyLateJoin'
+ *   |'editScores'|'editRound'|'setOptions'|'chat'|'createTest', ... }
  */
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { getSql } from './db.mjs';
+import { getSessionUser, getAppProfile } from './authServer.mjs';
+import { ADMIN_SLEEPER_USERNAMES } from '../src/utils/adminAccounts.js';
 import { judgeAnswers } from './herdJudge.mjs';
+import { cowLookFromBody, cowLookFromRow } from './herdCowLook.mjs';
+import {
+  generateBotAnswers,
+  pickBotNames,
+  randomBotChat,
+  randomBotLook,
+} from './herdBots.mjs';
 import {
   applyScores,
   findWinner,
@@ -87,15 +99,35 @@ function normalizeChat(value) {
 }
 
 function readBody(req) {
-  if (req.body && typeof req.body === 'object') return req.body;
-  if (typeof req.body === 'string' && req.body.trim()) {
+  if (req._gamesBodyCache) return req._gamesBodyCache;
+  let body = {};
+  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+    body = req.body;
+  } else if (typeof req.body === 'string' && req.body.trim()) {
     try {
-      return JSON.parse(req.body);
+      body = JSON.parse(req.body);
     } catch {
-      return {};
+      body = {};
     }
   }
-  return {};
+  req._gamesBodyCache = body;
+  return body;
+}
+
+function normalizeAction(value) {
+  const action = String(value || '').trim();
+  if (action === 'exit-test') return 'exitTest';
+  return action;
+}
+
+function lateJoinRequestsFrom(game) {
+  return Array.isArray(game?.lateJoinRequests) ? game.lateJoinRequests : [];
+}
+
+async function patchGameState(sql, room, patch) {
+  const game = parseState(room) || {};
+  const status = room.status === 'lobby' ? 'lobby' : (game.phase || room.status);
+  await saveRoomState(sql, room.code, status, { ...game, ...patch });
 }
 
 function readQuery(req) {
@@ -179,6 +211,8 @@ async function ensureSchema(sql) {
   `;
   await sql`ALTER TABLE party_players ADD COLUMN IF NOT EXISTS score INTEGER NOT NULL DEFAULT 0`;
   await sql`ALTER TABLE party_players ADD COLUMN IF NOT EXISTS is_pink BOOLEAN NOT NULL DEFAULT false`;
+  await sql`ALTER TABLE party_players ADD COLUMN IF NOT EXISTS cow_look JSONB NOT NULL DEFAULT '{"color":0,"hair":0,"glasses":0}'::jsonb`;
+  await sql`ALTER TABLE party_players ADD COLUMN IF NOT EXISTS is_bot BOOLEAN NOT NULL DEFAULT false`;
   await sql`
     CREATE INDEX IF NOT EXISTS idx_party_players_room
       ON party_players (room_code, joined_at)
@@ -238,6 +272,7 @@ async function prune(sql) {
   await sql`
     DELETE FROM party_players
     WHERE last_seen_at < now() - interval '90 seconds'
+      AND COALESCE(is_bot, false) = false
       AND room_code IN (SELECT code FROM party_rooms WHERE status = 'lobby')
   `;
   await sql`
@@ -258,7 +293,7 @@ async function loadRoom(sql, code) {
 
 async function loadPlayers(sql, code) {
   return sql`
-    SELECT id, name, joined_at, score, is_pink, last_seen_at
+    SELECT id, name, joined_at, score, is_pink, cow_look, last_seen_at, is_bot
     FROM party_players
     WHERE room_code = ${code}
     ORDER BY joined_at ASC
@@ -274,10 +309,25 @@ async function loadAnswers(sql, code, roundN) {
 }
 
 async function saveRoomState(sql, code, status, gameState) {
+  let next = gameState;
+  if (next && typeof next === 'object') {
+    const room = await loadRoom(sql, code);
+    const prev = parseState(room);
+    if (prev?.testMode) {
+      next = {
+        ...next,
+        testMode: true,
+        botHost: Boolean(prev.botHost),
+        botPlan: Object.prototype.hasOwnProperty.call(gameState, 'botPlan')
+          ? gameState.botPlan
+          : (prev.botPlan || null),
+      };
+    }
+  }
   await sql`
     UPDATE party_rooms
     SET status = ${status},
-        game_state = ${JSON.stringify(gameState)}::jsonb,
+        game_state = ${JSON.stringify(next)}::jsonb,
         updated_at = now()
     WHERE code = ${code}
   `;
@@ -307,6 +357,18 @@ function isUnderratedPrompt(idx) {
   return /^most underrated\b/i.test(String(PROMPTS[idx] || ''));
 }
 
+function isVagueMetaPrompt(idx) {
+  const prompt = String(PROMPTS[idx] || '');
+  if (/\b(season|month|day of the week|holiday|chore|job) everyone knows\b/i.test(prompt)) {
+    return true;
+  }
+  if (/\b(season|month) from childhood\b/i.test(prompt)) return true;
+  if (/^A classic season$/i.test(prompt)) return true;
+  if (/^The most (famous|popular) season$/i.test(prompt)) return true;
+  if (/^A popular season$/i.test(prompt)) return true;
+  return false;
+}
+
 function pickPrompt(used, banned) {
   const bannedIdx = banned?.idx instanceof Set ? banned.idx : new Set(banned || []);
   const bannedText = banned?.text instanceof Set ? banned.text : new Set();
@@ -320,7 +382,9 @@ function pickPrompt(used, banned) {
   };
   for (let i = 0; i < 120; i += 1) {
     const idx = crypto.randomInt(0, PROMPTS.length);
-    if (!blocked(idx) && !deprioritizeUnderrated(idx)) return { idx, prompt: PROMPTS[idx] };
+    if (!blocked(idx) && !deprioritizeUnderrated(idx) && !isVagueMetaPrompt(idx)) {
+      return { idx, prompt: PROMPTS[idx] };
+    }
   }
   for (let idx = 0; idx < PROMPTS.length; idx += 1) {
     if (!blocked(idx)) return { idx, prompt: PROMPTS[idx] };
@@ -365,6 +429,8 @@ function publicPlayers(players, extras = {}) {
     score: Number(p.score || 0),
     madCow: Boolean(p.is_pink),
     isHost: Boolean(hostPlayerId && p.id === hostPlayerId),
+    isBot: Boolean(p.is_bot),
+    cowLook: cowLookFromRow(p),
     answered: answered.has(p.id),
     answer: reveal
       ? (reveal.answers?.[p.id] || '')
@@ -394,6 +460,8 @@ function publicRoom(room, players, extras = {}) {
     holdReveal: Boolean(game?.holdReveal),
     disputedBy: game?.disputedBy || null,
     targetScore: targetScoreFromGame(game, room),
+    testMode: Boolean(game?.testMode),
+    botHost: Boolean(game?.botHost),
     ...extras.public,
   };
 
@@ -404,6 +472,8 @@ function publicRoom(room, players, extras = {}) {
     payload.winnerId = game.winnerId || null;
     payload.revealStartedAt = game.revealStartedAt || null;
     payload.revealMs = game.revealMs || null;
+    payload.skipNoticeId = Number(game.skipNoticeId) || 0;
+    payload.answerEpoch = Number(game.answerEpoch) || 0;
     payload.serverNow = Date.now();
     if (phase === 'reveal' || phase === 'finished') {
       payload.reveal = game.reveal || null;
@@ -480,6 +550,8 @@ async function startRound(sql, room, players, prevState) {
     disputedBy: null,
     vetoIds: [],
     options: { targetScore: clampTargetScore(options.targetScore) },
+    botPlan: null,
+    answerEpoch: Number(prevState?.answerEpoch || 0) + 1,
   };
   await saveRoomState(sql, room.code, 'answering', gameState);
   return gameState;
@@ -496,6 +568,28 @@ async function claimStatus(sql, code, fromStatus, toStatus) {
   return claimed.length > 0;
 }
 
+async function advanceFromReveal(sql, room, players) {
+  const game = parseState(room);
+  if (!game || room.status !== 'reveal' || game.phase !== 'reveal') {
+    return { error: 'Not showing results right now', status: 409 };
+  }
+
+  if (game.winnerId) {
+    if (!(await claimStatus(sql, room.code, 'reveal', 'finished'))) {
+      return { room: await loadRoom(sql, room.code) };
+    }
+    const next = { ...game, phase: 'finished' };
+    await saveRoomState(sql, room.code, 'finished', next);
+    return { room: await loadRoom(sql, room.code) };
+  }
+
+  if (!(await claimStatus(sql, room.code, 'reveal', 'answering'))) {
+    return { room: await loadRoom(sql, room.code) };
+  }
+  await startRound(sql, room, players, game);
+  return { room: await loadRoom(sql, room.code) };
+}
+
 async function finishRevealIfDue(sql, room, players) {
   const game = parseState(room);
   if (!game || room.status !== 'reveal' || game.phase !== 'reveal' || !game.revealStartedAt) {
@@ -506,20 +600,8 @@ async function finishRevealIfDue(sql, room, players) {
   const wait = Number(game.revealMs || revealDurationMs(players.length));
   if (!Number.isFinite(started) || Date.now() < started + wait) return room;
 
-  if (game.winnerId) {
-    if (!(await claimStatus(sql, room.code, 'reveal', 'finished'))) {
-      return loadRoom(sql, room.code);
-    }
-    const next = { ...game, phase: 'finished' };
-    await saveRoomState(sql, room.code, 'finished', next);
-    return loadRoom(sql, room.code);
-  }
-
-  if (!(await claimStatus(sql, room.code, 'reveal', 'answering'))) {
-    return loadRoom(sql, room.code);
-  }
-  await startRound(sql, room, players, game);
-  return loadRoom(sql, room.code);
+  const result = await advanceFromReveal(sql, room, players);
+  return result.room || room;
 }
 
 async function replaceStalePrompt(sql, room) {
@@ -545,6 +627,9 @@ async function replaceStalePrompt(sql, room) {
     disputed: false,
     holdReveal: false,
     disputedBy: null,
+    answerEpoch: Number(game.answerEpoch || 0) + 1,
+    botPlan: null,
+    vetoIds: [],
   });
   return loadRoom(sql, room.code);
 }
@@ -579,7 +664,7 @@ async function finalizeJudgedRound(sql, room, game, players, answerRows, judged,
 
   await sql`
     UPDATE party_players
-    SET is_pink = (id = ${madCowId})
+    SET is_pink = (id = ${madCowId || ''})
     WHERE room_code = ${room.code}
   `;
 
@@ -625,7 +710,10 @@ async function finalizeJudgedRound(sql, room, game, players, answerRows, judged,
     winnerId: winner?.id || null,
     reveal,
     revealStartedAt: new Date().toISOString(),
-    revealMs: revealDurationMs(players.length),
+    revealMs: revealDurationMs(players.length, {
+      newMadCow: Boolean(scored.madCowId),
+      winnerId: winner?.id || null,
+    }),
     disputed: false,
     holdReveal: false,
     disputedBy: null,
@@ -702,13 +790,285 @@ async function judgeIfReady(sql, room, players) {
   return finalizeJudgedRound(sql, room, game, players, answerRows, judged, scored, nextPlayers);
 }
 
+async function herdAdminUser(req) {
+  const session = await getSessionUser(req);
+  if (!session?.userId) return null;
+  const profile = await getAppProfile(session.userId);
+  const handle = profile?.sleeper_username
+    ? String(profile.sleeper_username).toLowerCase()
+    : null;
+  if (!handle || !ADMIN_SLEEPER_USERNAMES.includes(handle)) return null;
+  return { ...session, sleeperUsername: handle };
+}
+
+async function loadBots(sql, code) {
+  return sql`
+    SELECT id, name, player_token, is_bot
+    FROM party_players
+    WHERE room_code = ${code} AND COALESCE(is_bot, false) = true
+    ORDER BY joined_at ASC
+  `;
+}
+
+async function heartbeatBots(sql, code) {
+  await sql`
+    UPDATE party_players
+    SET last_seen_at = now()
+    WHERE room_code = ${code} AND COALESCE(is_bot, false) = true
+  `;
+}
+
+async function insertBotAnswer(sql, code, roundN, playerId, answer) {
+  const text = String(answer || '').replace(/\s+/g, ' ').trim().slice(0, ANSWER_MAX);
+  if (!text) return;
+  await sql`
+    INSERT INTO party_answers (room_code, round_n, player_id, answer)
+    VALUES (${code}, ${roundN}, ${playerId}, ${text})
+    ON CONFLICT (room_code, round_n, player_id)
+    DO UPDATE SET answer = EXCLUDED.answer, submitted_at = now()
+  `;
+}
+
+function planDueAt(botIds, now) {
+  const dueAt = {};
+  botIds.forEach((id, i) => {
+    dueAt[id] = now + 1600 + (i * 1300) + crypto.randomInt(0, 700);
+  });
+  return dueAt;
+}
+
+async function ensureBotPlan(sql, room, game, bots) {
+  if (game?.botPlan?.round === game.round && game.botPlan.answers) return game.botPlan;
+  const generating = game?.botPlan?.generating && game.botPlan.round === game.round;
+  const started = Number(game?.botPlan?.startedAt) || 0;
+  if (generating && Date.now() - started < 8000) return game.botPlan;
+
+  const startedAt = Date.now();
+  await saveRoomState(sql, room.code, room.status, {
+    ...game,
+    botPlan: { round: game.round, generating: true, startedAt },
+  });
+
+  const answersList = await generateBotAnswers(game.prompt, bots.length);
+  const answers = {};
+  bots.forEach((bot, i) => {
+    answers[bot.id] = answersList[i] || answersList[0] || 'Moo';
+  });
+  const leaveHumanLast = crypto.randomInt(0, 2) === 0;
+  const lastBotId = leaveHumanLast || !bots.length
+    ? null
+    : bots[crypto.randomInt(0, bots.length)].id;
+  const botPlan = {
+    round: game.round,
+    generating: false,
+    startedAt,
+    answers,
+    dueAt: planDueAt(bots.map((bot) => bot.id), Date.now()),
+    lastBotId,
+    chatted: false,
+    vetoed: false,
+    disputed: false,
+    mooed: false,
+    willChat: crypto.randomInt(0, 100) < 55,
+    willVeto: crypto.randomInt(0, 100) < 35,
+    willDispute: crypto.randomInt(0, 100) < 30,
+  };
+  const latest = parseState(await loadRoom(sql, room.code)) || game;
+  if (latest.round !== game.round || latest.prompt !== game.prompt) return latest.botPlan || botPlan;
+  await saveRoomState(sql, room.code, room.status === 'lobby' ? 'lobby' : latest.phase, {
+    ...latest,
+    botPlan,
+  });
+  return botPlan;
+}
+
+async function tickTestBots(sql, room, players) {
+  const game = parseState(room);
+  if (!game?.testMode) return room;
+
+  await heartbeatBots(sql, room.code);
+  const bots = await loadBots(sql, room.code);
+  if (!bots.length) return room;
+
+  const hostId = await hostPlayerIdFor(sql, room);
+  const botHost = Boolean(game.botHost);
+  const now = Date.now();
+
+  if (room.status === 'lobby' && botHost && players.length >= MIN_PLAYERS) {
+    const created = room.created_at instanceof Date
+      ? room.created_at.getTime()
+      : Date.parse(room.created_at);
+    if (!Number.isFinite(created) || now >= created + 1800) {
+      if (await claimStatus(sql, room.code, 'lobby', 'answering')) {
+        await startRound(sql, room, players, {
+          round: 0,
+          usedPrompts: [],
+          madCowId: null,
+          options: { targetScore: roomTargetScore(room) },
+          testMode: true,
+          botHost: true,
+        });
+      }
+    }
+    return loadRoom(sql, room.code);
+  }
+
+  if (game.phase === 'answering') {
+    const plan = await ensureBotPlan(sql, room, game, bots);
+    const latestRoom = await loadRoom(sql, room.code);
+    const latestGame = parseState(latestRoom);
+    if (!latestGame || latestGame.phase !== 'answering' || latestGame.round !== game.round) {
+      return latestRoom || room;
+    }
+
+    const answered = await answeredIdsFor(sql, latestRoom);
+    const humansWaiting = players.filter((p) => !p.is_bot && !answered.has(p.id));
+    for (const bot of bots) {
+      if (answered.has(bot.id)) continue;
+      const due = Number(plan?.dueAt?.[bot.id]) || 0;
+      const isLastBot = plan?.lastBotId === bot.id;
+      if (isLastBot && humansWaiting.length) continue;
+      if (isLastBot && !humansWaiting.length && now < due + 3500) continue;
+      if (!isLastBot && now < due) continue;
+      await insertBotAnswer(sql, room.code, latestGame.round, bot.id, plan?.answers?.[bot.id]);
+      answered.add(bot.id);
+    }
+
+    const waiting = players.filter((p) => !answered.has(p.id));
+    if (waiting.length === 1 && !plan?.mooed) {
+      const target = waiting[0];
+      for (const bot of bots) {
+        if (bot.id === target.id) continue;
+        await sql`
+          INSERT INTO party_moos (room_code, target_player_id, from_player_id)
+          VALUES (${room.code}, ${target.id}, ${bot.id})
+        `;
+      }
+      await saveRoomState(sql, room.code, 'answering', {
+        ...latestGame,
+        botPlan: { ...plan, mooed: true },
+      });
+    }
+
+    if (plan?.willChat && !plan.chatted && now >= (Number(plan.startedAt) || 0) + 2200) {
+      const speaker = bots[crypto.randomInt(0, bots.length)];
+      await sql`
+        INSERT INTO party_chat (room_code, player_id, name, body)
+        VALUES (${room.code}, ${speaker.id}, ${speaker.name}, ${randomBotChat()})
+      `;
+      const afterChat = parseState(await loadRoom(sql, room.code)) || latestGame;
+      await saveRoomState(sql, room.code, 'answering', {
+        ...afterChat,
+        botPlan: { ...(afterChat.botPlan || plan), chatted: true },
+      });
+    }
+
+    const vetoGame = parseState(await loadRoom(sql, room.code)) || latestGame;
+    const vetoPlan = vetoGame.botPlan || plan;
+    if (
+      !botHost
+      && vetoPlan?.willVeto
+      && !vetoPlan.vetoed
+      && now >= (Number(vetoPlan.startedAt) || 0) + 4000
+    ) {
+      const voter = bots.find((bot) => bot.id !== hostId);
+      if (voter) {
+        const vetoIds = [...(vetoGame.vetoIds || [])];
+        if (!vetoIds.includes(voter.id)) vetoIds.push(voter.id);
+        await saveRoomState(sql, room.code, 'answering', {
+          ...vetoGame,
+          vetoIds,
+          botPlan: { ...vetoPlan, vetoed: true, vetoAt: now },
+        });
+      }
+    }
+
+    if (botHost && Array.isArray(vetoGame.vetoIds) && vetoGame.vetoIds.length) {
+      const vetoAt = Number(vetoPlan?.vetoAt) || now;
+      if (!vetoPlan?.vetoAt) {
+        await saveRoomState(sql, room.code, 'answering', {
+          ...vetoGame,
+          botPlan: { ...vetoPlan, vetoAt: now },
+        });
+      } else if (now >= vetoAt + 2800) {
+        const keep = crypto.randomInt(0, 100) < 70;
+        if (keep) {
+          await saveRoomState(sql, room.code, 'answering', { ...vetoGame, vetoIds: [] });
+        } else {
+          await skipToNewPrompt(sql, room.code, { ...vetoGame, vetoIds: [] });
+        }
+      }
+    }
+
+    return loadRoom(sql, room.code);
+  }
+
+  if (game.phase === 'reveal') {
+    const plan = game.botPlan || {};
+    const started = Date.parse(game.revealStartedAt);
+    if (
+      !botHost
+      && plan.willDispute
+      && !plan.disputed
+      && !game.disputed
+      && Number.isFinite(started)
+      && now >= started + 7000
+    ) {
+      const speaker = bots.find((bot) => bot.id !== hostId) || bots[0];
+      await saveRoomState(sql, room.code, 'reveal', {
+        ...game,
+        disputed: true,
+        holdReveal: true,
+        disputedBy: speaker.name,
+        botPlan: { ...plan, disputed: true },
+      });
+      return loadRoom(sql, room.code);
+    }
+
+    if (botHost && (game.disputed || game.holdReveal) && Number.isFinite(started) && now >= started + 9000) {
+      await saveRoomState(sql, room.code, 'reveal', {
+        ...game,
+        disputed: false,
+        holdReveal: false,
+        disputedBy: null,
+        revealStartedAt: new Date().toISOString(),
+      });
+    }
+    return loadRoom(sql, room.code);
+  }
+
+  if (room.status === 'finished' && botHost) {
+    const updated = room.updated_at instanceof Date
+      ? room.updated_at.getTime()
+      : Date.parse(room.updated_at);
+    if (!Number.isFinite(updated) || now >= updated + 6500) {
+      await resetToLobby(sql, room.code);
+    }
+    return loadRoom(sql, room.code);
+  }
+
+  return room;
+}
+
 async function snapshot(sql, room, token, afterMoo) {
   let current = room;
   current = await replaceStalePrompt(sql, current);
   let players = await loadPlayers(sql, current.code);
+  try {
+    current = await tickTestBots(sql, current, players) || current;
+  } catch (e) {
+    console.error('Herd test bots error:', e?.message || e);
+  }
+  players = await loadPlayers(sql, current.code);
   current = await judgeIfReady(sql, current, players);
   players = await loadPlayers(sql, current.code);
   current = await finishRevealIfDue(sql, current, players);
+  players = await loadPlayers(sql, current.code);
+  try {
+    current = await tickTestBots(sql, current, players) || current;
+  } catch (e) {
+    console.error('Herd test bots error:', e?.message || e);
+  }
   players = await loadPlayers(sql, current.code);
 
   const ident = await identify(sql, current, token);
@@ -775,6 +1135,13 @@ async function snapshot(sql, room, token, afterMoo) {
           : null,
         vetoed,
         vetoCount: ident.role === 'host' ? vetoIds.length : 0,
+        lateJoinRequests: ident.role === 'host'
+          ? lateJoinRequestsFrom(game).map((row) => ({
+            id: row.id,
+            name: row.name,
+            cowLook: cowLookFromRow({ cow_look: row.cowLook }),
+          }))
+          : [],
         moos: moos.map((row) => ({ id: Number(row.id), fromPlayerId: row.from_player_id })),
         chat: chat.slice().reverse().map((row) => ({
           id: Number(row.id),
@@ -819,9 +1186,10 @@ async function handleCreate(req, res, sql) {
 
   if (game.hostIsPlayer) {
     const id = crypto.randomUUID();
+    const cowLook = cowLookFromBody(body);
     await sql`
-      INSERT INTO party_players (id, room_code, name, player_token)
-      VALUES (${id}, ${code}, ${hostName}, ${hostToken})
+      INSERT INTO party_players (id, room_code, name, player_token, cow_look)
+      VALUES (${id}, ${code}, ${hostName}, ${hostToken}, ${JSON.stringify(cowLook)}::jsonb)
     `;
   }
 
@@ -853,10 +1221,11 @@ async function handleJoin(req, res, sql) {
 
   const id = crypto.randomUUID();
   const playerToken = randomToken();
+  const cowLook = cowLookFromBody(body);
   try {
     await sql`
-      INSERT INTO party_players (id, room_code, name, player_token)
-      VALUES (${id}, ${code}, ${name}, ${playerToken})
+      INSERT INTO party_players (id, room_code, name, player_token, cow_look)
+      VALUES (${id}, ${code}, ${name}, ${playerToken}, ${JSON.stringify(cowLook)}::jsonb)
     `;
   } catch (e) {
     const msg = String(e?.message || '');
@@ -869,6 +1238,84 @@ async function handleJoin(req, res, sql) {
   const nextRoom = await loadRoom(sql, code);
   const snap = await snapshot(sql, nextRoom, playerToken, 0);
   return json(res, 200, { ...snap, playerToken, playerId: id });
+}
+
+async function handleCreateTest(req, res, sql) {
+  const admin = await herdAdminUser(req);
+  if (!admin) return json(res, 403, { error: 'Test Mode is admin only' });
+
+  const body = readBody(req);
+  const gameId = String(body.gameId || 'herd');
+  const game = GAMES[gameId];
+  if (!game) return json(res, 400, { error: 'Unknown game' });
+
+  const name = normalizeName(body.name);
+  if (name.length < 1) return json(res, 400, { error: 'Pick a name' });
+
+  const playAsHost = body.playAsHost !== false && body.playAsHost !== 'false' && body.playAsHost !== 0;
+  const maxBots = MAX_PLAYERS - 1;
+  const botCount = Math.min(maxBots, Math.max(2, Math.round(Number(body.botCount) || 2)));
+
+  await prune(sql);
+
+  let code = '';
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const candidate = randomCode();
+    const existing = await loadRoom(sql, candidate);
+    if (!existing) {
+      code = candidate;
+      break;
+    }
+  }
+  if (!code) return json(res, 503, { error: 'Could not open a room. Try again.' });
+
+  const hostToken = randomToken();
+  const humanToken = playAsHost ? hostToken : randomToken();
+  await sql`
+    INSERT INTO party_rooms (code, game_id, host_token, status)
+    VALUES (${code}, ${gameId}, ${hostToken}, 'lobby')
+  `;
+
+  const botNames = pickBotNames(botCount, [name]);
+  const cowLook = cowLookFromBody(body);
+
+  if (playAsHost) {
+    const id = crypto.randomUUID();
+    await sql`
+      INSERT INTO party_players (id, room_code, name, player_token, cow_look, is_bot)
+      VALUES (${id}, ${code}, ${name}, ${humanToken}, ${JSON.stringify(cowLook)}::jsonb, false)
+    `;
+  }
+
+  for (let i = 0; i < botNames.length; i += 1) {
+    const id = crypto.randomUUID();
+    const token = (!playAsHost && i === 0) ? hostToken : randomToken();
+    const look = randomBotLook();
+    await sql`
+      INSERT INTO party_players (id, room_code, name, player_token, cow_look, is_bot)
+      VALUES (${id}, ${code}, ${botNames[i]}, ${token}, ${JSON.stringify(look)}::jsonb, true)
+    `;
+  }
+
+  if (!playAsHost) {
+    const id = crypto.randomUUID();
+    await sql`
+      INSERT INTO party_players (id, room_code, name, player_token, cow_look, is_bot)
+      VALUES (${id}, ${code}, ${name}, ${humanToken}, ${JSON.stringify(cowLook)}::jsonb, false)
+    `;
+  }
+
+  const targetScore = clampTargetScore(body.targetScore);
+  await saveRoomState(sql, code, 'lobby', {
+    options: { targetScore },
+    testMode: true,
+    botHost: !playAsHost,
+  });
+
+  const room = await loadRoom(sql, code);
+  const snap = await snapshot(sql, room, humanToken, 0);
+  if (playAsHost) return json(res, 200, { ...snap, hostToken: humanToken });
+  return json(res, 200, { ...snap, playerToken: humanToken });
 }
 
 async function hostPlayerIdFor(sql, room) {
@@ -948,7 +1395,8 @@ async function handlePeek(req, res, sql) {
     gameId: room.game_id,
     status: room.status,
     phase,
-    players: players.map((p) => ({
+    canLateJoin: room.status !== 'lobby' && !game?.testMode,
+    players: players.filter((p) => !p.is_bot).map((p) => ({
       id: p.id,
       name: p.name,
       isHost: p.id === hostId,
@@ -970,6 +1418,7 @@ async function handleClaim(req, res, sql) {
   const players = await loadPlayers(sql, code);
   const player = players.find((p) => p.id === playerId);
   if (!player) return json(res, 404, { error: 'That name is not in this herd anymore' });
+  if (player.is_bot) return json(res, 403, { error: 'That cow is not available' });
 
   const newToken = randomToken();
   await sql`
@@ -1071,12 +1520,34 @@ async function handleAnswer(req, res, sql) {
   const answer = normalizeAnswer(body.answer);
   if (!answer) return json(res, 400, { error: 'Write an answer' });
 
-  await sql`
+  const epoch = Number(game.answerEpoch || 0);
+  const bodyEpoch = Number(body.answerEpoch);
+  if (!Number.isFinite(bodyEpoch) || bodyEpoch !== epoch) {
+    return json(res, 409, { error: 'That question changed. Answer again.' });
+  }
+
+  const inserted = await sql`
     INSERT INTO party_answers (room_code, round_n, player_id, answer)
-    VALUES (${gate.code}, ${game.round}, ${gate.ident.player.id}, ${answer})
+    SELECT ${gate.code}, ${game.round}, ${gate.ident.player.id}, ${answer}
+    WHERE EXISTS (
+      SELECT 1 FROM party_rooms
+      WHERE code = ${gate.code}
+        AND COALESCE((game_state->>'answerEpoch')::int, 0) = ${epoch}
+        AND game_state->>'phase' = 'answering'
+        AND (game_state->>'round')::int = ${game.round}
+    )
     ON CONFLICT (room_code, round_n, player_id)
     DO UPDATE SET answer = EXCLUDED.answer, submitted_at = now()
+    WHERE EXISTS (
+      SELECT 1 FROM party_rooms
+      WHERE code = ${gate.code}
+        AND COALESCE((game_state->>'answerEpoch')::int, 0) = ${epoch}
+    )
+    RETURNING player_id
   `;
+  if (!inserted.length) {
+    return json(res, 409, { error: 'That question changed. Answer again.' });
+  }
 
   const nextRoom = await loadRoom(sql, gate.code);
   return json(res, 200, await snapshot(sql, nextRoom, gate.token, Number(body.afterMoo) || 0));
@@ -1138,7 +1609,7 @@ async function resetToLobby(sql, code) {
   `;
   await sql`DELETE FROM party_answers WHERE room_code = ${code}`;
   await sql`DELETE FROM party_moos WHERE room_code = ${code}`;
-  await saveRoomState(sql, code, 'lobby', { options: { targetScore } });
+  await saveRoomState(sql, code, 'lobby', { options: { targetScore }, botPlan: null });
 }
 
 async function writeBoard(sql, code, players, scores, madCowId) {
@@ -1268,6 +1739,203 @@ async function handleCancel(req, res, sql) {
   return json(res, 200, await snapshot(sql, room, gate.token, 0));
 }
 
+async function handleExitTest(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+
+  const game = parseState(gate.room);
+  if (!game?.testMode) {
+    return json(res, 409, { error: 'This room is not in test mode' });
+  }
+
+  const admin = await herdAdminUser(req);
+  if (gate.ident.role !== 'host' && !admin) {
+    return json(res, 403, { error: 'Only the host can exit test mode' });
+  }
+
+  await sql`DELETE FROM party_rooms WHERE code = ${gate.code}`;
+  return json(res, 200, { ok: true, exitedTest: true });
+}
+
+async function handleRequestLateJoin(req, res, sql) {
+  const body = readBody(req);
+  const code = normalizeCode(body.code);
+  const name = normalizeName(body.name);
+  if (code.length !== CODE_LEN) return json(res, 400, { error: 'Enter a 4-letter room code' });
+  if (name.length < 1) return json(res, 400, { error: 'Pick a name' });
+
+  await prune(sql);
+  const room = await loadRoom(sql, code);
+  if (!room) return json(res, 404, { error: 'No room with that code' });
+  if (room.status === 'lobby') {
+    return json(res, 409, { error: 'That game has not started yet — join normally' });
+  }
+
+  const game = parseState(room);
+  if (game?.testMode) return json(res, 403, { error: 'Late join is not available in test mode' });
+
+  const players = await loadPlayers(sql, code);
+  if (players.filter((p) => !p.is_bot).length >= MAX_PLAYERS) {
+    return json(res, 409, { error: 'This herd is full' });
+  }
+
+  const lower = name.toLowerCase();
+  if (players.some((p) => !p.is_bot && p.name.toLowerCase() === lower)) {
+    return json(res, 409, { error: 'That name is already in this herd — tap it above to reclaim' });
+  }
+
+  const requests = lateJoinRequestsFrom(game);
+  if (requests.some((row) => String(row.name || '').toLowerCase() === lower)) {
+    return json(res, 409, { error: 'You already asked to join with that name' });
+  }
+
+  const request = {
+    id: crypto.randomUUID(),
+    name,
+    cowLook: cowLookFromBody(body),
+    requestedAt: new Date().toISOString(),
+  };
+  await patchGameState(sql, room, {
+    lateJoinRequests: [...requests, request].slice(-10),
+  });
+
+  return json(res, 200, { ok: true, requestId: request.id });
+}
+
+async function handleLateJoinStatus(req, res, sql) {
+  const body = readBody(req);
+  const code = normalizeCode(body.code);
+  const requestId = String(body.requestId || '');
+  if (code.length !== CODE_LEN) return json(res, 400, { error: 'Enter a 4-letter room code' });
+  if (!requestId) return json(res, 400, { error: 'Missing request' });
+
+  await prune(sql);
+  const room = await loadRoom(sql, code);
+  if (!room) return json(res, 404, { error: 'No room with that code' });
+
+  const game = parseState(room);
+  const approved = game?.lateJoinApproved?.[requestId];
+  if (approved?.playerToken) {
+    const { [requestId]: _drop, ...restApproved } = game.lateJoinApproved || {};
+    await patchGameState(sql, room, { lateJoinApproved: restApproved });
+    const snap = await snapshot(sql, room, approved.playerToken, 0);
+    return json(res, 200, {
+      status: 'approved',
+      playerToken: approved.playerToken,
+      playerId: approved.playerId,
+      room: snap.room,
+    });
+  }
+
+  if (lateJoinRequestsFrom(game).some((row) => row.id === requestId)) {
+    return json(res, 200, { status: 'pending' });
+  }
+
+  return json(res, 200, { status: 'denied' });
+}
+
+async function handleApproveLateJoin(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can approve late join' });
+
+  const requestId = String(body.requestId || '');
+  if (!requestId) return json(res, 400, { error: 'Pick a request' });
+
+  let room = gate.room;
+  let game = parseState(room);
+  const requests = lateJoinRequestsFrom(game);
+  const request = requests.find((row) => row.id === requestId);
+  if (!request) return json(res, 404, { error: 'That request is gone' });
+
+  const players = await loadPlayers(sql, gate.code);
+  if (players.filter((p) => !p.is_bot).length >= MAX_PLAYERS) {
+    return json(res, 409, { error: 'This herd is full' });
+  }
+
+  const lower = String(request.name || '').toLowerCase();
+  if (players.some((p) => !p.is_bot && p.name.toLowerCase() === lower)) {
+    await patchGameState(sql, room, {
+      lateJoinRequests: requests.filter((row) => row.id !== requestId),
+    });
+    return json(res, 409, { error: 'That name was taken before you could approve' });
+  }
+
+  const id = crypto.randomUUID();
+  const playerToken = randomToken();
+  const cowLook = request.cowLook || cowLookFromBody({});
+  try {
+    await sql`
+      INSERT INTO party_players (id, room_code, name, player_token, cow_look)
+      VALUES (${id}, ${gate.code}, ${request.name}, ${playerToken}, ${JSON.stringify(cowLook)}::jsonb)
+    `;
+  } catch (e) {
+    const msg = String(e?.message || '');
+    if (/unique|duplicate/i.test(msg)) {
+      return json(res, 409, { error: 'That name is already in this herd' });
+    }
+    throw e;
+  }
+
+  const nextRequests = requests.filter((row) => row.id !== requestId);
+  const nextApproved = { ...(game.lateJoinApproved || {}), [requestId]: { playerToken, playerId: id } };
+  await patchGameState(sql, room, {
+    lateJoinRequests: nextRequests,
+    lateJoinApproved: nextApproved,
+  });
+
+  room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleCancelLateJoin(req, res, sql) {
+  const body = readBody(req);
+  const code = normalizeCode(body.code);
+  const requestId = String(body.requestId || '');
+  if (code.length !== CODE_LEN) return json(res, 400, { error: 'Enter a 4-letter room code' });
+  if (!requestId) return json(res, 400, { error: 'Missing request' });
+
+  const room = await loadRoom(sql, code);
+  if (!room) return json(res, 404, { error: 'No room with that code' });
+
+  const game = parseState(room);
+  const requests = lateJoinRequestsFrom(game);
+  if (!requests.some((row) => row.id === requestId)) {
+    return json(res, 200, { ok: true });
+  }
+
+  await patchGameState(sql, room, {
+    lateJoinRequests: requests.filter((row) => row.id !== requestId),
+  });
+
+  return json(res, 200, { ok: true });
+}
+
+async function handleDenyLateJoin(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can deny late join' });
+
+  const requestId = String(body.requestId || '');
+  if (!requestId) return json(res, 400, { error: 'Pick a request' });
+
+  const game = parseState(gate.room);
+  const requests = lateJoinRequestsFrom(game);
+  if (!requests.some((row) => row.id === requestId)) {
+    return json(res, 404, { error: 'That request is gone' });
+  }
+
+  await patchGameState(sql, gate.room, {
+    lateJoinRequests: requests.filter((row) => row.id !== requestId),
+  });
+
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
 async function skipToNewPrompt(sql, code, game) {
   if (!game || (game.phase !== 'answering' && game.phase !== 'judging')) {
     return { error: 'That question is already scored', status: 409 };
@@ -1324,6 +1992,9 @@ async function skipToNewPrompt(sql, code, game) {
     disputedBy: null,
     vetoIds: [],
     options: game.options || { targetScore: WIN_SCORE },
+    skipNoticeId: Number(game.skipNoticeId || 0) + 1,
+    botPlan: null,
+    answerEpoch: Number(game.answerEpoch || 0) + 1,
   });
 
   return { room: await loadRoom(sql, code) };
@@ -1467,6 +2138,36 @@ async function handleOverride(req, res, sql) {
   return json(res, 200, await snapshot(sql, room, gate.token, 0));
 }
 
+async function handleNextQuestion(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can skip ahead' });
+
+  let game = parseState(gate.room);
+  if (!game || game.phase !== 'reveal') {
+    return json(res, 409, { error: 'Nothing to advance right now' });
+  }
+
+  if (game.holdReveal || game.disputed) {
+    const winnerId = game.winnerId || game.reveal?.winnerId || null;
+    await saveRoomState(sql, gate.code, 'reveal', {
+      ...game,
+      phase: 'reveal',
+      winnerId,
+      disputed: false,
+      holdReveal: false,
+      disputedBy: null,
+    });
+    game = parseState(await loadRoom(sql, gate.code));
+  }
+
+  const players = await loadPlayers(sql, gate.code);
+  const result = await advanceFromReveal(sql, await loadRoom(sql, gate.code), players);
+  if (result.error) return json(res, result.status, { error: result.error });
+  return json(res, 200, await snapshot(sql, result.room, gate.token, 0));
+}
+
 async function handleResume(req, res, sql) {
   const body = readBody(req);
   const gate = await requireMember(sql, body);
@@ -1573,6 +2274,10 @@ async function handleEditScores(req, res, sql) {
 
 async function handleState(req, res, sql) {
   const q = readQuery(req);
+  if (q.testAccess === '1' || q.testAccess === 'true') {
+    const admin = await herdAdminUser(req);
+    return json(res, 200, { admin: Boolean(admin) });
+  }
   const code = normalizeCode(q.code);
   const token = String(q.token || '');
   if (code.length !== CODE_LEN) return json(res, 400, { error: 'Enter a 4-letter room code' });
@@ -1595,8 +2300,9 @@ export default async function gamesHandler(req, res) {
     await ensureSchema(sql);
     if (req.method === 'GET') return await handleState(req, res, sql);
     if (req.method === 'POST') {
-      const action = readBody(req).action;
+      const action = normalizeAction(readBody(req).action);
       if (action === 'create') return await handleCreate(req, res, sql);
+      if (action === 'createTest') return await handleCreateTest(req, res, sql);
       if (action === 'join') return await handleJoin(req, res, sql);
       if (action === 'leave') return await handleLeave(req, res, sql);
       if (action === 'boot') return await handleBoot(req, res, sql);
@@ -1607,12 +2313,19 @@ export default async function gamesHandler(req, res) {
       if (action === 'moo') return await handleMoo(req, res, sql);
       if (action === 'again') return await handleAgain(req, res, sql);
       if (action === 'cancel') return await handleCancel(req, res, sql);
+      if (action === 'exitTest') return await handleExitTest(req, res, sql);
+      if (action === 'requestLateJoin') return await handleRequestLateJoin(req, res, sql);
+      if (action === 'lateJoinStatus') return await handleLateJoinStatus(req, res, sql);
+      if (action === 'cancelLateJoin') return await handleCancelLateJoin(req, res, sql);
+      if (action === 'approveLateJoin') return await handleApproveLateJoin(req, res, sql);
+      if (action === 'denyLateJoin') return await handleDenyLateJoin(req, res, sql);
       if (action === 'skip') return await handleSkip(req, res, sql);
       if (action === 'veto') return await handleVeto(req, res, sql);
       if (action === 'vetoResolve') return await handleVetoResolve(req, res, sql);
       if (action === 'dispute') return await handleDispute(req, res, sql);
       if (action === 'override') return await handleOverride(req, res, sql);
       if (action === 'manualJudge') return await handleManualJudge(req, res, sql);
+      if (action === 'nextQuestion') return await handleNextQuestion(req, res, sql);
       if (action === 'resume') return await handleResume(req, res, sql);
       if (action === 'editRound') return await handleEditRound(req, res, sql);
       if (action === 'editScores') return await handleEditScores(req, res, sql);

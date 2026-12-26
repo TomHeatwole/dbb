@@ -69,8 +69,11 @@ export function findWinner(players, madCowId, targetScore = WIN_SCORE) {
   return leaders[0];
 }
 
-export function revealDurationMs(playerCount) {
-  return 12000 + Math.max(3, playerCount) * 1100;
+export function revealDurationMs(playerCount, extras = {}) {
+  let ms = 10000 + Math.max(3, playerCount) * 1100;
+  if (extras.newMadCow) ms += 2600;
+  if (extras.winnerId) ms += 2600;
+  return ms;
 }
 
 export function replayHistory(playerIds, history) {
