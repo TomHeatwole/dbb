@@ -58,15 +58,81 @@ export function applyScores(players, scorers) {
   }));
 }
 
-export function findWinner(players, madCowId, targetScore = WIN_SCORE) {
+export function findWinner(players, madCowId, targetScore = WIN_SCORE, goalReachedOrder = []) {
   const goal = Math.max(1, Number(targetScore) || WIN_SCORE);
   const eligible = players.filter((player) => player.id !== madCowId);
   if (!eligible.length) return null;
   const top = Math.max(...eligible.map((player) => Number(player.score || 0)));
   if (top < goal) return null;
   const leaders = eligible.filter((player) => Number(player.score || 0) === top);
-  if (leaders.length !== 1) return null;
-  return leaders[0];
+  if (leaders.length === 1) return leaders[0];
+
+  const order = Array.isArray(goalReachedOrder) ? goalReachedOrder : [];
+  const leaderIds = new Set(leaders.map((player) => player.id));
+  for (const id of order) {
+    if (leaderIds.has(id)) {
+      return leaders.find((player) => player.id === id) || null;
+    }
+  }
+  return null;
+}
+
+/** Who crossed the goal line first (for ties at the top). */
+export function appendGoalReachedOrder(
+  prevPlayers,
+  nextPlayers,
+  madCowId,
+  targetScore,
+  prevOrder = [],
+  scorerIds = [],
+) {
+  const goal = Math.max(1, Number(targetScore) || WIN_SCORE);
+  const order = [...prevOrder];
+  const seen = new Set(order);
+  const prevById = Object.fromEntries(
+    (prevPlayers || []).map((player) => [player.id, Number(player.score || 0)]),
+  );
+  const visit = [];
+  for (const id of scorerIds || []) {
+    const row = (nextPlayers || []).find((player) => player.id === id);
+    if (row) visit.push(row);
+  }
+  for (const player of nextPlayers || []) {
+    if (!visit.some((row) => row.id === player.id)) visit.push(player);
+  }
+  for (const player of visit) {
+    if (player.id === madCowId) continue;
+    const before = prevById[player.id] ?? 0;
+    const after = Number(player.score || 0);
+    if (before < goal && after >= goal && !seen.has(player.id)) {
+      order.push(player.id);
+      seen.add(player.id);
+    }
+  }
+  return order;
+}
+
+export function goalReachedOrderFromHistory(playerIds, history, madCowId, targetScore = WIN_SCORE) {
+  const goal = Math.max(1, Number(targetScore) || WIN_SCORE);
+  const order = [];
+  const seen = new Set();
+  const running = Object.fromEntries(playerIds.map((id) => [id, 0]));
+  let pink = madCowId || null;
+
+  for (const round of history || []) {
+    if (round?.skipped) continue;
+    if (round.roundMadCowId) pink = round.roundMadCowId;
+    for (const id of round.scorers || []) {
+      if (!playerIds.includes(id)) continue;
+      const before = running[id];
+      running[id] += 1;
+      if (id !== pink && before < goal && running[id] >= goal && !seen.has(id)) {
+        order.push(id);
+        seen.add(id);
+      }
+    }
+  }
+  return order;
 }
 
 /** Client reveal beats: merge → groups/+1 → optional mad cow → optional winner (no scoreboard dwell). */

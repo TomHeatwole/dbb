@@ -1702,7 +1702,7 @@
           <li><strong>Answer the question.</strong> Each round, everyone types an answer on their own phone. No peeking. You can change it until the last cow answers.</li>
           <li><strong>Find the biggest group.</strong> We bucket answers that mean the same thing. The largest bucket scores <strong>+1 point</strong> each (ties and “everyone matched” rounds score nobody).</li>
           <li><strong>Mad Cow.</strong> If you’re the only one who didn’t match anyone, you become the <strong>Mad Cow</strong> (pink cow). Mad Cows can’t win until someone else takes the role.</li>
-          <li><strong>Win the pasture.</strong> First to <strong>${playTo}</strong> points wins (host picks the target in the lobby).</li>
+          <li><strong>Win the pasture.</strong> First to <strong>${playTo}</strong> points wins (host picks the target). If several cows tie on points at the goal, whoever got there first takes it.</li>
         </ol>
         <ul class="howto-tips">
           <li><strong>Veto question</strong> — players can ask the host to skip a bad prompt. The host chooses Keep or Skip.</li>

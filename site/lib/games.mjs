@@ -24,8 +24,10 @@ import {
   randomBotLook,
 } from './herdBots.mjs';
 import {
+  appendGoalReachedOrder,
   applyScores,
   findWinner,
+  goalReachedOrderFromHistory,
   replayHistory,
   revealDurationMs,
   scoreRound,
@@ -673,7 +675,28 @@ async function finalizeJudgedRound(sql, room, game, players, answerRows, judged,
     WHERE room_code = ${room.code}
   `;
 
-  const winner = findWinner(nextPlayers, madCowId, targetScoreFromGame(game, room));
+  const goal = targetScoreFromGame(game, room);
+  const prevRows = players.map((player) => ({
+    id: player.id,
+    score: Number(player.score || 0),
+  }));
+  const baseOrder = game.goalReachedOrder?.length
+    ? game.goalReachedOrder
+    : goalReachedOrderFromHistory(
+      players.map((player) => player.id),
+      game.history,
+      madCowId,
+      goal,
+    );
+  const goalReachedOrder = appendGoalReachedOrder(
+    prevRows,
+    nextPlayers,
+    madCowId,
+    goal,
+    baseOrder,
+    scored.scorers,
+  );
+  const winner = findWinner(nextPlayers, madCowId, goal, goalReachedOrder);
   const answersById = Object.fromEntries(answerRows.map((row) => [row.playerId, row.answer]));
   const reveal = {
     prompt: game.prompt,
@@ -725,6 +748,7 @@ async function finalizeJudgedRound(sql, room, game, players, answerRows, judged,
     judgingSince: null,
     pendingReveal: null,
     scoredRound: game.round,
+    goalReachedOrder,
   };
   await saveRoomState(sql, room.code, 'reveal', nextState);
   return loadRoom(sql, room.code);
@@ -1055,6 +1079,41 @@ async function tickTestBots(sql, room, players) {
   return room;
 }
 
+async function resolveWinnerIfPastGoal(sql, room, players) {
+  const game = parseState(room);
+  if (!game || game.winnerId || room.status === 'lobby' || room.status === 'finished') {
+    return room;
+  }
+
+  const madCowId = game.madCowId || null;
+  const goal = targetScoreFromGame(game, room);
+  const order = goalReachedOrderFromHistory(players.map((p) => p.id), game.history, madCowId, goal);
+  const winner = findWinner(
+    players.map((p) => ({ id: p.id, score: Number(p.score || 0) })),
+    madCowId,
+    goal,
+    order,
+  );
+  if (!winner) return room;
+
+  const next = {
+    ...game,
+    winnerId: winner.id,
+    goalReachedOrder: order,
+    phase: 'reveal',
+    reveal: {
+      ...(game.reveal || {}),
+      prompt: game.prompt,
+      winnerId: winner.id,
+      scores: Object.fromEntries(players.map((p) => [p.id, Number(p.score || 0)])),
+    },
+    revealStartedAt: game.revealStartedAt || new Date().toISOString(),
+    revealMs: revealDurationMs(players.length, { winnerId: winner.id }),
+  };
+  await saveRoomState(sql, room.code, 'reveal', next);
+  return loadRoom(sql, room.code);
+}
+
 async function snapshot(sql, room, token, afterMoo) {
   let current = room;
   current = await replaceStalePrompt(sql, current);
@@ -1074,6 +1133,11 @@ async function snapshot(sql, room, token, afterMoo) {
   } catch (e) {
     console.error('Herd test bots error:', e?.message || e);
   }
+  players = await loadPlayers(sql, current.code);
+
+  current = await resolveWinnerIfPastGoal(sql, current, players);
+  players = await loadPlayers(sql, current.code);
+  current = await finishRevealIfDue(sql, current, players);
   players = await loadPlayers(sql, current.code);
 
   const ident = await identify(sql, current, token);
@@ -1715,7 +1779,9 @@ async function applyRoundGroups(sql, room, game, players, roundN, groups) {
   const nextPlayers = players.map((p) => ({ id: p.id, score: replay.scores[p.id] || 0 }));
   await writeBoard(sql, room.code, players, replay.scores, madCowId);
 
-  const winner = findWinner(nextPlayers, madCowId, targetScoreFromGame(game, room));
+  const goal = targetScoreFromGame(game, room);
+  const goalReachedOrder = goalReachedOrderFromHistory(playerIds, nextHistory, madCowId, goal);
+  const winner = findWinner(nextPlayers, madCowId, goal, goalReachedOrder);
   const current = nextHistory.find((round) => round.round === game.round && !round.skipped);
   if (current) {
     current.scores = Object.fromEntries(nextPlayers.map((p) => [p.id, p.score]));
@@ -1726,6 +1792,7 @@ async function applyRoundGroups(sql, room, game, players, roundN, groups) {
     history: nextHistory,
     madCowId,
     winnerId: winner?.id || null,
+    goalReachedOrder,
     disputed: false,
     holdReveal: game.phase === 'reveal' || game.phase === 'finished',
   };
@@ -2277,11 +2344,19 @@ async function handleEditScores(req, res, sql) {
 
   await writeBoard(sql, gate.code, players, scores, madCowId);
   const nextPlayers = players.map((p) => ({ id: p.id, score: scores[p.id] }));
-  const winner = findWinner(nextPlayers, madCowId, targetScoreFromGame(game, gate.room));
+  const goal = targetScoreFromGame(game, gate.room);
+  const goalReachedOrder = goalReachedOrderFromHistory(
+    players.map((player) => player.id),
+    game.history,
+    madCowId,
+    goal,
+  );
+  const winner = findWinner(nextPlayers, madCowId, goal, goalReachedOrder);
   const nextState = {
     ...game,
     madCowId,
     winnerId: winner?.id || null,
+    goalReachedOrder,
   };
   if (nextState.reveal) {
     nextState.reveal = {

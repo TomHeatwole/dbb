@@ -43,6 +43,8 @@ const ids = ['a', 'b', 'c', 'd'];
     ['a', 'b'],
   );
   assert.equal(findWinner(players, null), null);
+  assert.equal(findWinner(players, null, 8, ['a']).id, 'a');
+  assert.equal(findWinner(players, null, 8, ['b']).id, 'b');
   assert.equal(findWinner(players, 'c'), null);
   const unique = applyScores(players, ['a']);
   assert.equal(findWinner(unique, null).id, 'a');
