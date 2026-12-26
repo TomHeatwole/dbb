@@ -7,7 +7,7 @@
  * POST /api/games { action: 'create'|'join'|'leave'|'boot'|'peek'|'claim'|'start'|...
  *   |'skip'|'veto'|'vetoResolve'|'dispute'|'override'|'manualJudge'|'nextQuestion'|'resume'|'cancel'|'exitTest'
  *   |'requestLateJoin'|'lateJoinStatus'|'cancelLateJoin'|'approveLateJoin'|'denyLateJoin'
- *   |'editScores'|'editRound'|'setOptions'|'chat'|'createTest', ... }
+ *   |'editScores'|'editRound'|'setOptions'|'setCowLook'|'chat'|'createTest', ... }
  */
 
 import crypto from 'node:crypto';
@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import { getSql } from './db.mjs';
 import { getSessionUser, getAppProfile } from './authServer.mjs';
 import { ADMIN_SLEEPER_USERNAMES } from '../src/utils/adminAccounts.js';
-import { judgeAnswers } from './herdJudge.mjs';
+import { HERD_NO_ANSWER, isNoAnswer, judgeAnswers } from './herdJudge.mjs';
 import { cowLookFromBody, cowLookFromRow } from './herdCowLook.mjs';
 import {
   generateBotAnswers,
@@ -45,6 +45,9 @@ const CODE_LEN = 4;
 const MAX_PLAYERS = 8;
 const MIN_PLAYERS = 3;
 const ANSWER_MAX = 40;
+const DEFAULT_ANSWER_TIMER_SEC = 30;
+const ANSWER_TIMER_MIN = 10;
+const ANSWER_TIMER_MAX = 120;
 const CHAT_MAX = 140;
 const CHAT_KEEP = 80;
 
@@ -175,6 +178,43 @@ function clampTargetScore(value) {
   const n = Math.round(Number(value));
   if (!Number.isFinite(n)) return WIN_SCORE;
   return Math.min(TARGET_SCORE_MAX, Math.max(TARGET_SCORE_MIN, n));
+}
+
+function clampAnswerTimerSec(value) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return DEFAULT_ANSWER_TIMER_SEC;
+  return Math.min(ANSWER_TIMER_MAX, Math.max(ANSWER_TIMER_MIN, n));
+}
+
+function answerTimerSecFromOptions(options) {
+  const n = Math.round(Number(options?.answerTimerSec) || 0);
+  if (n <= 0) return 0;
+  return clampAnswerTimerSec(n);
+}
+
+function parseAnswerTimerOption(body, prevOpts = {}) {
+  if (body.answerTimerEnabled === false || body.answerTimerEnabled === 'false' || body.answerTimerEnabled === 0) {
+    return 0;
+  }
+  if (
+    body.answerTimerEnabled === true
+    || body.answerTimerEnabled === 'true'
+    || body.answerTimerEnabled === 1
+  ) {
+    return clampAnswerTimerSec(body.answerTimerSec ?? prevOpts.answerTimerSec ?? DEFAULT_ANSWER_TIMER_SEC);
+  }
+  if (body.answerTimerSec != null) {
+    const n = Number(body.answerTimerSec);
+    return n > 0 ? clampAnswerTimerSec(n) : 0;
+  }
+  return answerTimerSecFromOptions(prevOpts);
+}
+
+function mergeLobbyOptions(prevOpts, body, room) {
+  return {
+    targetScore: clampTargetScore(body.targetScore ?? prevOpts?.targetScore ?? roomTargetScore(room)),
+    answerTimerSec: parseAnswerTimerOption(body, prevOpts),
+  };
 }
 
 function roomTargetScore(room) {
@@ -464,6 +504,7 @@ function publicRoom(room, players, extras = {}) {
     targetScore: targetScoreFromGame(game, room),
     testMode: Boolean(game?.testMode),
     botHost: Boolean(game?.botHost),
+    answerTimerSec: answerTimerSecFromOptions(game?.options),
     ...extras.public,
   };
 
@@ -476,6 +517,7 @@ function publicRoom(room, players, extras = {}) {
     payload.revealMs = game.revealMs || null;
     payload.skipNoticeId = Number(game.skipNoticeId) || 0;
     payload.answerEpoch = Number(game.answerEpoch) || 0;
+    payload.answerDeadlineAt = game.answerDeadlineAt || null;
     payload.serverNow = Date.now();
     if (phase === 'reveal' || phase === 'finished') {
       payload.reveal = game.reveal || null;
@@ -535,6 +577,7 @@ async function startRound(sql, room, players, prevState) {
   const picked = pickPrompt(used, banned);
   used.push(picked.idx);
   const options = prevState?.options || { targetScore: roomTargetScore(room) };
+  const timerSec = answerTimerSecFromOptions(options);
   const gameState = {
     round: (prevState?.round || 0) + 1,
     prompt: picked.prompt,
@@ -551,7 +594,13 @@ async function startRound(sql, room, players, prevState) {
     holdReveal: false,
     disputedBy: null,
     vetoIds: [],
-    options: { targetScore: clampTargetScore(options.targetScore) },
+    options: {
+      targetScore: clampTargetScore(options.targetScore),
+      answerTimerSec: timerSec,
+    },
+    answerDeadlineAt: timerSec > 0
+      ? new Date(Date.now() + timerSec * 1000).toISOString()
+      : null,
     botPlan: null,
     answerEpoch: Number(prevState?.answerEpoch || 0) + 1,
   };
@@ -604,8 +653,7 @@ async function finishRevealIfDue(sql, room, players) {
     newMadCow: Boolean(reveal.newMadCow),
     winnerId: game.winnerId || reveal.winnerId || null,
   });
-  const wait = Math.min(Number(game.revealMs) || expected, expected);
-  if (!Number.isFinite(started) || Date.now() < started + wait) return room;
+  if (!Number.isFinite(started) || Date.now() < started + expected) return room;
 
   const result = await advanceFromReveal(sql, room, players);
   return result.room || room;
@@ -751,6 +799,51 @@ async function finalizeJudgedRound(sql, room, game, players, answerRows, judged,
     goalReachedOrder,
   };
   await saveRoomState(sql, room.code, 'reveal', nextState);
+  return loadRoom(sql, room.code);
+}
+
+async function upsertRoundAnswer(sql, code, game, playerId, answer) {
+  const epoch = Number(game.answerEpoch || 0);
+  const text = normalizeAnswer(answer);
+  if (!text) return false;
+  const inserted = await sql`
+    INSERT INTO party_answers (room_code, round_n, player_id, answer)
+    SELECT ${code}, ${game.round}, ${playerId}, ${text}
+    WHERE EXISTS (
+      SELECT 1 FROM party_rooms
+      WHERE code = ${code}
+        AND COALESCE((game_state->>'answerEpoch')::int, 0) = ${epoch}
+        AND game_state->>'phase' = 'answering'
+        AND (game_state->>'round')::int = ${game.round}
+    )
+    ON CONFLICT (room_code, round_n, player_id)
+    DO UPDATE SET answer = EXCLUDED.answer, submitted_at = now()
+    WHERE EXISTS (
+      SELECT 1 FROM party_rooms
+      WHERE code = ${code}
+        AND COALESCE((game_state->>'answerEpoch')::int, 0) = ${epoch}
+    )
+    RETURNING player_id
+  `;
+  return inserted.length > 0;
+}
+
+async function autofillAnswersAtDeadline(sql, room, players) {
+  const game = parseState(room);
+  if (!game || game.phase !== 'answering') return room;
+
+  const timerSec = answerTimerSecFromOptions(game.options);
+  if (timerSec <= 0) return room;
+
+  const deadline = Date.parse(game.answerDeadlineAt || '');
+  if (!Number.isFinite(deadline) || Date.now() < deadline) return room;
+
+  const answers = await loadAnswers(sql, room.code, game.round);
+  const answered = new Set(answers.map((row) => row.player_id));
+  for (const player of players) {
+    if (answered.has(player.id)) continue;
+    await upsertRoundAnswer(sql, room.code, game, player.id, HERD_NO_ANSWER);
+  }
   return loadRoom(sql, room.code);
 }
 
@@ -1124,6 +1217,8 @@ async function snapshot(sql, room, token, afterMoo) {
     console.error('Herd test bots error:', e?.message || e);
   }
   players = await loadPlayers(sql, current.code);
+  current = await autofillAnswersAtDeadline(sql, current, players);
+  players = await loadPlayers(sql, current.code);
   current = await judgeIfReady(sql, current, players);
   players = await loadPlayers(sql, current.code);
   current = await finishRevealIfDue(sql, current, players);
@@ -1155,12 +1250,11 @@ async function snapshot(sql, room, token, afterMoo) {
     const rows = await loadAnswers(sql, current.code, game.round);
     judgingAnswers = Object.fromEntries(rows.map((row) => [row.player_id, row.answer]));
   }
-  const moos = ident.player
+  const moos = ident.role !== 'guest'
     ? await sql`
-        SELECT id, from_player_id, created_at
+        SELECT id, from_player_id, target_player_id, created_at
         FROM party_moos
         WHERE room_code = ${current.code}
-          AND target_player_id = ${ident.player.id}
           AND id > ${Number(afterMoo) || 0}
         ORDER BY id ASC
         LIMIT 20
@@ -1211,7 +1305,11 @@ async function snapshot(sql, room, token, afterMoo) {
             cowLook: cowLookFromRow({ cow_look: row.cowLook }),
           }))
           : [],
-        moos: moos.map((row) => ({ id: Number(row.id), fromPlayerId: row.from_player_id })),
+        moos: moos.map((row) => ({
+          id: Number(row.id),
+          fromPlayerId: row.from_player_id,
+          targetPlayerId: row.target_player_id,
+        })),
         chat: chat.slice().reverse().map((row) => ({
           id: Number(row.id),
           playerId: row.player_id,
@@ -1263,7 +1361,9 @@ async function handleCreate(req, res, sql) {
   }
 
   const targetScore = clampTargetScore(body.targetScore);
-  await saveRoomState(sql, code, 'lobby', { options: { targetScore } });
+  await saveRoomState(sql, code, 'lobby', {
+    options: { targetScore, answerTimerSec: 0 },
+  });
 
   const room = await loadRoom(sql, code);
   const snap = await snapshot(sql, room, hostToken, 0);
@@ -1386,7 +1486,7 @@ async function handleCreateTest(req, res, sql) {
 
   const targetScore = clampTargetScore(body.targetScore);
   await saveRoomState(sql, code, 'lobby', {
-    options: { targetScore },
+    options: { targetScore, answerTimerSec: 0 },
     testMode: true,
     botHost: !playAsHost,
   });
@@ -1578,10 +1678,33 @@ async function handleSetOptions(req, res, sql) {
     return json(res, 409, { error: 'Change options before starting' });
   }
 
-  const targetScore = clampTargetScore(body.targetScore);
-  await saveRoomState(sql, gate.code, 'lobby', { options: { targetScore } });
+  const game = parseState(gate.room) || {};
+  const options = mergeLobbyOptions(game.options || {}, body, gate.room);
+  await saveRoomState(sql, gate.code, 'lobby', { ...game, options });
   const room = await loadRoom(sql, gate.code);
   return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleSetCowLook(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (!gate.ident.player) {
+    return json(res, 403, { error: 'Join the herd to customize your cow' });
+  }
+  if (gate.room.status !== 'lobby') {
+    return json(res, 409, { error: 'Customize your cow in the lobby before the game starts' });
+  }
+
+  const cowLook = cowLookFromBody(body);
+  await sql`
+    UPDATE party_players
+    SET cow_look = ${JSON.stringify(cowLook)}::jsonb
+    WHERE room_code = ${gate.code} AND id = ${gate.ident.player.id}
+  `;
+
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, Number(body.afterMoo) || 0));
 }
 
 async function handleStart(req, res, sql) {
@@ -1622,35 +1745,30 @@ async function handleAnswer(req, res, sql) {
     return json(res, 409, { error: 'Not answering right now' });
   }
 
-  const answer = normalizeAnswer(body.answer);
-  if (!answer) return json(res, 400, { error: 'Write an answer' });
-
-  const epoch = Number(game.answerEpoch || 0);
   const bodyEpoch = Number(body.answerEpoch);
+  const epoch = Number(game.answerEpoch || 0);
   if (!Number.isFinite(bodyEpoch) || bodyEpoch !== epoch) {
     return json(res, 409, { error: 'That question changed. Answer again.' });
   }
 
-  const inserted = await sql`
-    INSERT INTO party_answers (room_code, round_n, player_id, answer)
-    SELECT ${gate.code}, ${game.round}, ${gate.ident.player.id}, ${answer}
-    WHERE EXISTS (
-      SELECT 1 FROM party_rooms
-      WHERE code = ${gate.code}
-        AND COALESCE((game_state->>'answerEpoch')::int, 0) = ${epoch}
-        AND game_state->>'phase' = 'answering'
-        AND (game_state->>'round')::int = ${game.round}
-    )
-    ON CONFLICT (room_code, round_n, player_id)
-    DO UPDATE SET answer = EXCLUDED.answer, submitted_at = now()
-    WHERE EXISTS (
-      SELECT 1 FROM party_rooms
-      WHERE code = ${gate.code}
-        AND COALESCE((game_state->>'answerEpoch')::int, 0) = ${epoch}
-    )
-    RETURNING player_id
-  `;
-  if (!inserted.length) {
+  let answer = normalizeAnswer(body.answer);
+  const timerSec = answerTimerSecFromOptions(game.options);
+  const deadline = Date.parse(game.answerDeadlineAt || '');
+  const timedOut = body.timedOut === true || body.timedOut === 'true' || body.timedOut === 1;
+  const pastDeadline = timerSec > 0 && Number.isFinite(deadline) && Date.now() >= deadline;
+
+  if (!answer) {
+    if (timedOut || pastDeadline || isNoAnswer(body.answer)) {
+      answer = HERD_NO_ANSWER;
+    } else {
+      return json(res, 400, { error: 'Write an answer' });
+    }
+  }
+
+  if (isNoAnswer(answer)) answer = HERD_NO_ANSWER;
+
+  const ok = await upsertRoundAnswer(sql, gate.code, game, gate.ident.player.id, answer);
+  if (!ok) {
     return json(res, 409, { error: 'That question changed. Answer again.' });
   }
 
@@ -1714,7 +1832,14 @@ async function resetToLobby(sql, code) {
   `;
   await sql`DELETE FROM party_answers WHERE room_code = ${code}`;
   await sql`DELETE FROM party_moos WHERE room_code = ${code}`;
-  await saveRoomState(sql, code, 'lobby', { options: { targetScore }, botPlan: null });
+  const prevGame = parseState(room);
+  await saveRoomState(sql, code, 'lobby', {
+    options: {
+      targetScore,
+      answerTimerSec: answerTimerSecFromOptions(prevGame?.options),
+    },
+    botPlan: null,
+  });
 }
 
 async function writeBoard(sql, code, players, scores, madCowId) {
@@ -2439,6 +2564,7 @@ export default async function gamesHandler(req, res) {
       if (action === 'editRound') return await handleEditRound(req, res, sql);
       if (action === 'editScores') return await handleEditScores(req, res, sql);
       if (action === 'setOptions') return await handleSetOptions(req, res, sql);
+      if (action === 'setCowLook') return await handleSetCowLook(req, res, sql);
       if (action === 'chat') return await handleChat(req, res, sql);
       return json(res, 400, { error: 'Unknown action' });
     }

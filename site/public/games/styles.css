@@ -1053,6 +1053,12 @@ h1.prompt {
   gap: 8px;
 }
 
+.cow-customizer-note {
+  margin: -4px 0 10px;
+  font-size: 14px;
+  text-align: center;
+}
+
 .cow-customizer-title {
   margin: 0;
   font-size: 14px;
@@ -1569,6 +1575,62 @@ h1.prompt {
   font-weight: 800;
   font-size: 16px;
   background: #fffaf0;
+}
+
+.option-row--check input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: #f2ab1a;
+}
+
+.option-row.is-muted {
+  opacity: 0.55;
+}
+
+.answer-timer-sec {
+  min-width: 4.5rem;
+  border: 2px solid #1b2416;
+  border-radius: 10px;
+  padding: 6px 8px;
+  font-family: Nunito, "Trebuchet MS", sans-serif;
+  font-weight: 800;
+  font-size: 16px;
+  background: #fffaf0;
+}
+
+.answer-timer {
+  margin-bottom: 14px;
+}
+
+.answer-timer-track {
+  height: 12px;
+  border: 3px solid #1b2416;
+  border-radius: 999px;
+  background: #fff6e4;
+  overflow: hidden;
+}
+
+.answer-timer-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #7ccf5a, #3da63f);
+  transition: width 0.25s linear;
+}
+
+.answer-timer.is-urgent .answer-timer-fill {
+  background: linear-gradient(90deg, #ffb347, #e86a17);
+}
+
+.answer-timer.is-done .answer-timer-fill {
+  background: #c4c4c4;
+}
+
+.answer-timer-text {
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 800;
+  text-align: center;
+  color: var(--muted);
 }
 
 .option-note {

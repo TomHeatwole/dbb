@@ -18,6 +18,8 @@ async function fetchWithTimeout(url, options, ms = GEMINI_TIMEOUT_MS) {
   }
 }
 
+export const HERD_NO_ANSWER = 'No Answer';
+
 export function normalizeAnswer(value) {
   return String(value || '')
     .toLowerCase()
@@ -26,9 +28,44 @@ export function normalizeAnswer(value) {
     .trim();
 }
 
+export function isNoAnswer(value) {
+  return normalizeAnswer(value) === normalizeAnswer(HERD_NO_ANSWER);
+}
+
+export function isolateNoAnswerGroups(groups, answers) {
+  const noAnswerIds = new Set(
+    (answers || []).filter((row) => isNoAnswer(row.answer)).map((row) => row.playerId),
+  );
+  if (!noAnswerIds.size) return groups;
+
+  const placed = new Set();
+  const out = [];
+  for (const group of groups || []) {
+    const soloNo = [];
+    const rest = [];
+    for (const id of group || []) {
+      if (noAnswerIds.has(id)) soloNo.push(id);
+      else rest.push(id);
+    }
+    soloNo.forEach((id) => {
+      out.push([id]);
+      placed.add(id);
+    });
+    if (rest.length) out.push(rest);
+  }
+  for (const id of noAnswerIds) {
+    if (!placed.has(id)) out.push([id]);
+  }
+  return out;
+}
+
 export function fallbackGroups(answers) {
   const buckets = new Map();
   answers.forEach((row, index) => {
+    if (isNoAnswer(row.answer)) {
+      buckets.set(`__no_answer_${row.playerId}`, [row.playerId]);
+      return;
+    }
     const key = normalizeAnswer(row.answer) || `__blank_${index}`;
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(row.playerId);
@@ -92,6 +129,7 @@ async function callGemini(prompt, answers) {
 Group answers that mean the same thing for THIS prompt. Be reasonably generous with synonyms, spelling, plurals, and paraphrases.
 "Car Tire" and "Tire" can match. "Invisibility" and "turning invisible" can match for a superpower prompt.
 Do not group answers that are merely related. "Cat" and "Dog" are different. "Summer" and "Spring" are different.
+Answers that are exactly "${HERD_NO_ANSWER}" (timed out with nothing typed) must each be in their own group of one. Never match "No Answer" to anything else, not even another "No Answer".
 Every answer number must appear in exactly one group.
 Return JSON only: {"groups":[{"label":"short label","members":[1,2]}]}`;
 
@@ -127,6 +165,8 @@ Return JSON only: {"groups":[{"label":"short label","members":[1,2]}]}`;
 
 export async function judgeAnswers(prompt, answers) {
   const llmGroups = await callGemini(prompt, answers);
-  if (llmGroups) return { groups: llmGroups, judgedBy: 'llm' };
+  if (llmGroups) {
+    return { groups: isolateNoAnswerGroups(llmGroups, answers), judgedBy: 'llm' };
+  }
   return { groups: fallbackGroups(answers), judgedBy: 'fallback' };
 }

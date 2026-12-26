@@ -65,16 +65,23 @@
     _herdKey: '',
     _revealFrame: '',
     _answerEpoch: -1,
+    _answerTimerHandledRound: 0,
+    _hasAnsweredThisRound: false,
   };
 
   let pollTimer = null;
   let lateJoinPollTimer = null;
+  let answerTimerInterval = null;
   let toastTimer = null;
   let revealTimer = null;
   let judgingTimer = null;
   let lastRenderKey = '';
   let lastOverlayKey = '';
   let audioCtx = null;
+  let mooClip = null;
+
+  /** CC0 recording "Cow - Moo 1" by JarredGibb (via slapalert.com/assets) */
+  const MOO_AUDIO = '/games/audio/moo.mp3';
   let pendingChatBubbles = [];
 
   function gameById(id) {
@@ -91,6 +98,14 @@
 
   function youPlayer() {
     return (state.room?.players || []).find((p) => p.id === youId()) || null;
+  }
+
+  function hasSubmittedAnswer() {
+    if (state.room?.phase !== 'answering') return false;
+    if (state._hasAnsweredThisRound) return true;
+    if (youPlayer()?.answered) return true;
+    const yours = state.room?.you?.answer;
+    return yours !== undefined && yours !== null && String(yours).length > 0;
   }
 
   function sortPlayersForHerd(players) {
@@ -120,6 +135,8 @@
   }
 
   const TARGET_SCORE_CHOICES = [5, 6, 7, 8, 10, 12, 15];
+  const ANSWER_TIMER_CHOICES = [15, 20, 30, 45, 60, 90, 120];
+  const HERD_NO_ANSWER = 'No Answer';
 
   function targetScoreValue() {
     const n = Number(state.room?.targetScore);
@@ -128,6 +145,23 @@
 
   function playToKicker() {
     return `first to ${targetScoreValue()}`;
+  }
+
+  function answerTimerSecFromRoom() {
+    const n = Number(state.room?.answerTimerSec);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
+  function answerDeadlineMs() {
+    const parsed = Date.parse(state.room?.answerDeadlineAt || '');
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  function answerSecondsLeft() {
+    const deadline = answerDeadlineMs();
+    if (deadline == null) return null;
+    const now = Date.now() - (state.serverSkew || 0);
+    return Math.max(0, Math.ceil((deadline - now) / 1000));
   }
 
   const COW_COLOR_COUNT = 5;
@@ -187,6 +221,25 @@
     return COW_GLASSES_LABELS[look.glasses];
   }
 
+  function inLobbyScreen() {
+    return Boolean(state.room && (state.screen === 'host' || state.screen === 'player'));
+  }
+
+  async function syncCowLookToServer() {
+    if (!inLobbyScreen() || !state.token || !state.room?.code) return;
+    try {
+      const data = await api('POST', {
+        action: 'setCowLook',
+        code: state.room.code,
+        token: state.token,
+        cowLook: normalizeCowLook(state.cowLook),
+      });
+      applyRoom(data.room);
+    } catch (e) {
+      setToast(e.message);
+    }
+  }
+
   function cycleCowLook(axis, dir) {
     const counts = { color: COW_COLOR_COUNT, hair: COW_HAIR_COUNT, glasses: COW_GLASSES_COUNT };
     const n = counts[axis];
@@ -195,6 +248,7 @@
     look[axis] = (look[axis] + dir + n) % n;
     state.cowLook = look;
     persistCowLook();
+    if (inLobbyScreen()) syncCowLookToServer();
     render();
   }
 
@@ -300,11 +354,12 @@
     `;
   }
 
-  function renderCowCustomizer() {
+  function renderCowCustomizer({ inLobby = false } = {}) {
     const preview = cowSvg({ seed: 2, look: state.cowLook });
     return `
       <div class="cow-customizer">
-        <p class="cow-customizer-title">Pick your cow</p>
+        <p class="cow-customizer-title">${inLobby ? 'Your cow' : 'Pick your cow'}</p>
+        ${inLobby ? '<p class="lede cow-customizer-note">Change your look anytime before the game starts.</p>' : ''}
         <div class="cow-preview">${preview}</div>
         <div class="cow-option-row">
           <span class="cow-option-label">Color</span>
@@ -352,10 +407,22 @@
     osc.stop(now + dur + 0.02);
   }
 
+  function ensureMooClip() {
+    if (!mooClip) {
+      mooClip = new Audio(MOO_AUDIO);
+      mooClip.preload = 'auto';
+    }
+    return mooClip;
+  }
+
   function playMoo(long) {
     unlockAudio();
-    tone({ freq: 180, dur: long ? 0.7 : 0.38, type: 'sawtooth', gain: 0.07, slide: -70 });
-    setTimeout(() => tone({ freq: 140, dur: long ? 0.55 : 0.28, type: 'sawtooth', gain: 0.06, slide: -40 }), long ? 280 : 160);
+    const clip = ensureMooClip().cloneNode();
+    clip.volume = long ? 0.95 : 0.88;
+    clip.playbackRate = long ? 0.88 : 1;
+    clip.play().catch(() => {
+      tone({ freq: 180, dur: long ? 0.7 : 0.38, type: 'sawtooth', gain: 0.07, slide: -70 });
+    });
   }
 
   function cssEscapeId(value) {
@@ -613,6 +680,52 @@
     }
   }
 
+  function stopAnswerTimer() {
+    if (answerTimerInterval) {
+      clearInterval(answerTimerInterval);
+      answerTimerInterval = null;
+    }
+  }
+
+  function patchAnswerTimerUi() {
+    const bar = app.querySelector('.answer-timer');
+    if (!bar || state.room?.phase !== 'answering' || !answerTimerSecFromRoom()) return;
+    const left = answerSecondsLeft();
+    if (left == null) return;
+    const total = answerTimerSecFromRoom();
+    const pct = total > 0 ? Math.max(0, Math.min(100, (left / total) * 100)) : 0;
+    const fill = bar.querySelector('.answer-timer-fill');
+    const label = bar.querySelector('.answer-timer-text');
+    if (fill) fill.style.width = `${pct}%`;
+    if (label) {
+      label.textContent = left > 0 ? `${left}s left` : 'Time\'s up';
+    }
+    bar.classList.toggle('is-urgent', left > 0 && left <= 5);
+    bar.classList.toggle('is-done', left === 0);
+  }
+
+  function startAnswerTimer() {
+    stopAnswerTimer();
+    if (state.room?.phase !== 'answering' || !answerTimerSecFromRoom()) return;
+    answerTimerInterval = setInterval(() => {
+      if (state.room?.phase !== 'answering') {
+        stopAnswerTimer();
+        return;
+      }
+      patchAnswerTimerUi();
+      const left = answerSecondsLeft();
+      if (
+        left === 0
+        && state._answerTimerHandledRound !== state.room.round
+        && !youPlayer()?.answered
+      ) {
+        state._answerTimerHandledRound = state.room.round;
+        submitAnswer({ timedOut: true });
+      }
+    }, 250);
+    patchAnswerTimerUi();
+  }
+
   function stopPoll() {
     if (pollTimer) {
       clearInterval(pollTimer);
@@ -709,6 +822,8 @@
       holdReveal: room.holdReveal,
       history: room.history,
       targetScore: room.targetScore,
+      answerTimerSec: room.answerTimerSec,
+      answerDeadlineAt: room.answerDeadlineAt,
       vetoCount: room.vetoCount,
       chat: room.chat,
       vetoed: room.vetoed,
@@ -882,13 +997,16 @@
   }
 
   const REVEAL_SLIDE_MS = 2600;
+  const REVEAL_MERGE_MS = 500;
+  const REVEAL_GROUPING_MS = 1200;
+  const REVEAL_GROUPS_SETTLED_MS = 3000;
 
   function revealTiming(reveal, room) {
     const hasMad = Boolean(reveal?.newMadCow);
     const hasWinner = Boolean(reveal?.winnerId || room?.winnerId);
-    const mergeAt = 500;
-    const groupsUntil = mergeAt + 1200;
-    const scoresUntil = groupsUntil + 1300;
+    const mergeAt = REVEAL_MERGE_MS;
+    const groupsUntil = mergeAt + REVEAL_GROUPING_MS;
+    const scoresUntil = groupsUntil + REVEAL_GROUPS_SETTLED_MS;
     const madCowStart = scoresUntil;
     const madCowEnd = hasMad ? madCowStart + REVEAL_SLIDE_MS : madCowStart;
     const winnerStart = madCowEnd;
@@ -976,6 +1094,14 @@
     queueIncomingChatBubbles(room);
 
     const me = youPlayer();
+    if (room.phase === 'lobby' && me?.cowLook) {
+      const serverKey = cowLookKey(me.cowLook);
+      const localKey = cowLookKey(state.cowLook);
+      if (room.phase !== prevPhase || serverKey === localKey) {
+        state.cowLook = normalizeCowLook(me.cowLook);
+        persistCowLook();
+      }
+    }
     document.body.classList.toggle('is-mad-cow', madCowVisible());
 
     if (room.phase !== 'reveal') {
@@ -1010,6 +1136,8 @@
     const answerEpoch = Number(room.answerEpoch) || 0;
     if (room.phase === 'answering' && answerEpoch !== state._answerEpoch) {
       state._answerEpoch = answerEpoch;
+      state._answerTimerHandledRound = 0;
+      state._hasAnsweredThisRound = false;
       state.answerDraft = '';
       state.overrideOpen = false;
       state.manualJudge = false;
@@ -1033,6 +1161,9 @@
       openOverrideFromReveal();
     }
     if (!room.disputed) state._openedDispute = false;
+    if (room.phase === 'answering' && youPlayer()?.answered) {
+      state._hasAnsweredThisRound = true;
+    }
 
     if (room.phase && room.phase !== 'lobby') {
       if (!state._skipNoticeSynced) {
@@ -1407,11 +1538,20 @@
     }
   }
 
-  async function saveTargetScore(raw) {
+  async function saveGameOptions() {
     if (state.role !== 'host' || state.room?.phase !== 'lobby' || !state.room?.code) return;
-    const targetScore = Number(raw);
+    const targetScore = Number(app.querySelector('.target-score-select')?.value);
+    const timerOn = Boolean(app.querySelector('.answer-timer-toggle')?.checked);
+    const timerSec = Number(app.querySelector('.answer-timer-sec')?.value) || 30;
     if (!TARGET_SCORE_CHOICES.includes(targetScore)) return;
-    if (targetScore === targetScoreValue()) return;
+    const prevTimer = answerTimerSecFromRoom();
+    if (
+      targetScore === targetScoreValue()
+      && Boolean(prevTimer) === timerOn
+      && (!timerOn || timerSec === prevTimer)
+    ) {
+      return;
+    }
     state.busy = true;
     render();
     try {
@@ -1420,6 +1560,8 @@
         code: state.room.code,
         token: state.token,
         targetScore,
+        answerTimerEnabled: timerOn,
+        answerTimerSec: timerSec,
       });
       applyRoom(data.room);
     } catch (e) {
@@ -1450,14 +1592,20 @@
     }
   }
 
-  async function submitAnswer() {
-    const answer = String(state.answerDraft || '').trim();
+  async function submitAnswer(opts = {}) {
+    const timedOut = Boolean(opts.timedOut);
+    let answer = String(state.answerDraft || '').trim();
     if (!answer) {
-      state.error = 'Write an answer';
-      render();
-      return;
+      if (timedOut || (answerTimerSecFromRoom() && answerSecondsLeft() === 0)) {
+        answer = HERD_NO_ANSWER;
+      } else {
+        state.error = 'Write an answer';
+        render();
+        return;
+      }
     }
     unlockAudio();
+    state._hasAnsweredThisRound = true;
     state.busy = true;
     render();
     try {
@@ -1466,14 +1614,17 @@
         code: state.room.code,
         token: state.token,
         answer,
+        timedOut: timedOut || answer === HERD_NO_ANSWER,
         answerEpoch: Number(state.room.answerEpoch) || 0,
         afterMoo: state.lastMooId,
       });
       applyRoom(data.room);
       playDing();
     } catch (e) {
+      state._hasAnsweredThisRound = Boolean(youPlayer()?.answered);
       if (/question changed/i.test(e.message)) {
         state.answerDraft = '';
+        state._hasAnsweredThisRound = false;
         await refreshRoom();
       }
       state.error = e.message;
@@ -1481,6 +1632,7 @@
     } finally {
       state.busy = false;
       render();
+      if (state.room?.phase === 'answering') patchAnsweringStatus();
     }
   }
 
@@ -1699,7 +1851,7 @@
         <p class="howto-tagline">Herd mentality wins — but only if you’re <em>not</em> the Mad Cow.</p>
         <ol class="howto-steps">
           <li><strong>Gather the herd.</strong> You need at least 3 players. The host plays too.</li>
-          <li><strong>Answer the question.</strong> Each round, everyone types an answer on their own phone. No peeking. You can change it until the last cow answers.</li>
+          <li><strong>Answer the question.</strong> Each round, everyone types an answer on their own phone. No peeking. You can change it until time runs out (if the host turned on a timer) or the last cow answers.</li>
           <li><strong>Find the biggest group.</strong> We bucket answers that mean the same thing. The largest bucket scores <strong>+1 point</strong> each (ties and “everyone matched” rounds score nobody).</li>
           <li><strong>Mad Cow.</strong> If you’re the only one who didn’t match anyone, you become the <strong>Mad Cow</strong> (pink cow). Mad Cows can’t win until someone else takes the role.</li>
           <li><strong>Win the pasture.</strong> First to <strong>${playTo}</strong> points wins (host picks the target). If several cows tie on points at the goal, whoever got there first takes it.</li>
@@ -1869,7 +2021,6 @@
             `}
             <label for="player-name">Your name</label>
             <input id="player-name" class="name-input" type="text" maxlength="16" autocomplete="nickname" value="${escapeAttr(state.name)}" />
-            ${renderCowCustomizer()}
             <button class="btn-join" type="submit" ${state.busy || state.lateJoinPending ? 'disabled' : ''}>${
               state.lateJoinPending ? 'Waiting on the host…' : state.lateJoinOpen ? 'Request to join' : 'Enter the barn'
             }</button>
@@ -1889,7 +2040,7 @@
           <button class="btn-ghost" data-action="late-join-back" type="button">Back</button>
         ` : state.inviteJoin ? `
           <h2>Join ${escapeHtml(game.name)}</h2>
-          <p class="lede">Just pick a name — the room code is already in the link.</p>
+          <p class="lede">Pick a name to join — you’ll customize your cow in the lobby.</p>
           ${joinForm}
         ` : `
           <h2>Host or join</h2>
@@ -1904,7 +2055,6 @@
               <p class="lede">Play against AI cows. They can answer, chat, moo, and dispute.</p>
               <label for="test-name">Your name</label>
               <input id="test-name" class="name-input" type="text" maxlength="16" autocomplete="nickname" value="${escapeAttr(state.name)}" />
-              ${renderCowCustomizer()}
               <p class="test-role-label">You play as</p>
               <div class="test-role-row">
                 <button class="test-role-btn ${state.testAsHost ? 'is-on' : ''}" data-action="test-as-host" type="button">Host</button>
@@ -1921,7 +2071,6 @@
             <form class="join-box" data-form="host">
               <label for="host-name">Your name</label>
               <input id="host-name" class="name-input" type="text" maxlength="16" autocomplete="nickname" value="${escapeAttr(state.name)}" />
-              ${renderCowCustomizer()}
               <button class="btn-host" type="submit" ${state.busy ? 'disabled' : ''}>Open the barn</button>
             </form>
           ` : ''}
@@ -2092,7 +2241,7 @@
     const panel = app.querySelector('section.panel');
     if (!panel) return;
     const me = youPlayer();
-    const iAnswered = Boolean(me?.answered);
+    const iAnswered = hasSubmittedAnswer();
     const submitBtn = panel.querySelector('[data-form="answer"] button[type="submit"]');
     if (submitBtn) submitBtn.textContent = iAnswered ? 'Update' : 'Send it';
     const answeredNote = panel.querySelector('.answer-wait-note');
@@ -2152,6 +2301,8 @@
 
   function renderGameOptionsEditor({ showLockedNote } = {}) {
     const ts = targetScoreValue();
+    const timerSec = answerTimerSecFromRoom() || 30;
+    const timerOn = answerTimerSecFromRoom() > 0;
     const locked = state.room?.phase !== 'lobby' || state.role !== 'host';
     const disabled = state.busy || locked;
     return `
@@ -2164,6 +2315,24 @@
             `).join('')}
           </select>
         </label>
+        <label class="option-row option-row--check">
+          <span>Answer timer</span>
+          <input
+            class="answer-timer-toggle"
+            type="checkbox"
+            ${timerOn ? 'checked' : ''}
+            ${disabled ? 'disabled' : ''}
+          />
+        </label>
+        <label class="option-row ${timerOn ? '' : 'is-muted'}">
+          <span>Timer (seconds)</span>
+          <select class="answer-timer-sec" ${disabled || !timerOn ? 'disabled' : ''}>
+            ${ANSWER_TIMER_CHOICES.map((n) => `
+              <option value="${n}" ${n === timerSec ? 'selected' : ''}>${n}</option>
+            `).join('')}
+          </select>
+        </label>
+        <p class="lede option-note">When the timer is on, cows must send an answer in time or it becomes “No Answer,” which never matches anything.</p>
         ${showLockedNote && locked ? '<p class="lede option-note">Change this in the lobby before you start.</p>' : ''}
       </div>
     `;
@@ -2217,6 +2386,7 @@
           <h3>Players</h3>
           ${renderHostBootList()}
         </div>
+        ${renderCowCustomizer({ inLobby: true })}
         ${renderGameOptionsEditor()}
         ${renderHowToPromoButton()}
         <button class="btn-start" data-action="start" type="button" ${canStart && !state.busy ? '' : 'disabled'}>
@@ -2243,6 +2413,7 @@
           <h2>The herd</h2>
           ${renderCows(room.players)}
         </div>
+        ${renderCowCustomizer({ inLobby: true })}
         ${renderHowToPromoButton()}
         <button class="btn-ghost" data-action="leave" type="button">Leave</button>
       </section>
@@ -2271,8 +2442,13 @@
     const me = youPlayer();
     const waiting = waitingPlayers();
     const last = waiting.length === 1 ? waiting[0] : null;
-    const iAnswered = Boolean(me?.answered);
+    const iAnswered = hasSubmittedAnswer();
     const canMoo = Boolean(last && me && last.id !== me.id);
+    const timerOn = answerTimerSecFromRoom() > 0;
+    const left = timerOn ? answerSecondsLeft() : null;
+    const timerPct = timerOn && left != null
+      ? Math.max(0, Math.min(100, (left / answerTimerSecFromRoom()) * 100))
+      : 0;
 
     return `
       <header class="brand compact">
@@ -2280,6 +2456,14 @@
         <h1 class="prompt">${escapeHtml(room.prompt)}</h1>
       </header>
       <section class="panel">
+        ${timerOn ? `
+          <div class="answer-timer ${left != null && left <= 5 ? 'is-urgent' : ''} ${left === 0 ? 'is-done' : ''}" aria-live="polite">
+            <div class="answer-timer-track" role="progressbar" aria-valuenow="${left ?? 0}" aria-valuemin="0" aria-valuemax="${answerTimerSecFromRoom()}">
+              <div class="answer-timer-fill" style="width:${timerPct.toFixed(1)}%"></div>
+            </div>
+            <p class="answer-timer-text">${left > 0 ? `${left}s left` : 'Time\'s up'}</p>
+          </div>
+        ` : ''}
         <form class="join-box" data-form="answer">
           <label for="herd-answer">Your answer</label>
           <input id="herd-answer" class="name-input" type="text" maxlength="40" autocomplete="off" value="${escapeAttr(state.answerDraft)}" />
@@ -3207,20 +3391,7 @@
       return;
     }
     if (!promptChanged && typing && state.room?.phase === 'answering') {
-      const list = app.querySelector('.answer-status');
-      if (list) list.outerHTML = renderAnsweredList();
-      const waiting = waitingPlayers();
-      const last = waiting.length === 1 ? waiting[0] : null;
-      const me = youPlayer();
-      const existingMoo = app.querySelector('[data-action="moo"]');
-      if (last && me && last.id !== me.id && !existingMoo) {
-        const btn = document.createElement('button');
-        btn.className = 'btn-moo';
-        btn.dataset.action = 'moo';
-        btn.type = 'button';
-        btn.textContent = `Moo at ${last.name}`;
-        app.querySelector('.panel')?.appendChild(btn);
-      }
+      patchAnsweringStatus();
       mountVetoHostPrompt();
       lastRenderKey = key;
       mountCowDock();
@@ -3261,6 +3432,7 @@
     }
 
     if (key === lastRenderKey) {
+      if (state.room?.phase === 'answering') patchAnsweringStatus();
       mountToast();
       mountCowDock();
       flushChatBubbles();
@@ -3288,6 +3460,8 @@
     syncHerdViews();
     mountCowDock();
     flushChatBubbles();
+    if (state.room?.phase === 'answering' && answerTimerSecFromRoom()) startAnswerTimer();
+    else stopAnswerTimer();
   }
 
   function bind() {
@@ -3582,8 +3756,16 @@
       if (event.target?.dataset?.madCow) {
         state.madCowDraft = event.target.value;
       }
-      if (event.target?.dataset?.targetScore != null && event.target?.classList?.contains('target-score-select')) {
-        saveTargetScore(event.target.value);
+      if (event.target?.classList?.contains('target-score-select')) {
+        saveGameOptions();
+      }
+      if (event.target?.classList?.contains('answer-timer-toggle')) {
+        const row = event.target.closest('.game-options')?.querySelector('.answer-timer-sec');
+        if (row) row.disabled = !event.target.checked || state.room?.phase !== 'lobby';
+        saveGameOptions();
+      }
+      if (event.target?.classList?.contains('answer-timer-sec')) {
+        saveGameOptions();
       }
     });
 

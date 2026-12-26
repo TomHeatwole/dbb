@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { fallbackGroups, HERD_NO_ANSWER, isolateNoAnswerGroups } from './herdJudge.mjs';
 import { applyScores, findWinner, replayHistory, scoreRound } from './herdScore.mjs';
 
 const ids = ['a', 'b', 'c', 'd'];
@@ -68,6 +69,17 @@ const ids = ['a', 'b', 'c', 'd'];
   assert.equal(replay.scores.b, 1);
   assert.equal(replay.scores.c, 0);
   assert.equal(replay.madCowId, 'c');
+}
+
+{
+  const answers = [
+    { playerId: 'a', answer: HERD_NO_ANSWER },
+    { playerId: 'b', answer: HERD_NO_ANSWER },
+    { playerId: 'c', answer: 'pickles' },
+  ];
+  const groups = fallbackGroups(answers);
+  assert.equal(groups.length, 3);
+  assert.deepEqual(isolateNoAnswerGroups([['a', 'b', 'c']], answers), [['a'], ['b'], ['c']]);
 }
 
 console.log('herdScore tests passed');

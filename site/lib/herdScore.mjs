@@ -139,7 +139,8 @@ export function goalReachedOrderFromHistory(playerIds, history, madCowId, target
 export const REVEAL_BEAT_MS = {
   merge: 500,
   groups: 1200,
-  scored: 1300,
+  /** Settled groups (+1) before mad cow or auto-advance. */
+  scored: 3000,
   slide: 2600,
 };
 
