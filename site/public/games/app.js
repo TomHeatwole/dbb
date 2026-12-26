@@ -78,10 +78,11 @@
   let lastRenderKey = '';
   let lastOverlayKey = '';
   let audioCtx = null;
-  let mooClip = null;
+  const mooClipCache = [];
 
-  /** CC0 recording "Cow - Moo 1" by JarredGibb (via slapalert.com/assets) */
-  const MOO_AUDIO = '/games/audio/moo.mp3';
+  /** CC0 "Cow - Moo 1" by JarredGibb; variants generated in audio/moos/ */
+  const MOO_VARIANT_COUNT = 20;
+  const MOO_LONG_VARIANTS = [0, 1, 2, 5, 10, 12, 14, 19];
   let pendingChatBubbles = [];
 
   function gameById(id) {
@@ -407,19 +408,31 @@
     osc.stop(now + dur + 0.02);
   }
 
-  function ensureMooClip() {
-    if (!mooClip) {
-      mooClip = new Audio(MOO_AUDIO);
-      mooClip.preload = 'auto';
+  function mooAudioUrl(index) {
+    return `/games/audio/moos/moo-${String(index).padStart(2, '0')}.mp3`;
+  }
+
+  function ensureMooClip(index) {
+    if (!mooClipCache[index]) {
+      const clip = new Audio(mooAudioUrl(index));
+      clip.preload = index < 4 ? 'auto' : 'metadata';
+      mooClipCache[index] = clip;
     }
-    return mooClip;
+    return mooClipCache[index];
+  }
+
+  function pickMooVariant(long) {
+    if (long) {
+      return MOO_LONG_VARIANTS[Math.floor(Math.random() * MOO_LONG_VARIANTS.length)];
+    }
+    return Math.floor(Math.random() * MOO_VARIANT_COUNT);
   }
 
   function playMoo(long) {
     unlockAudio();
-    const clip = ensureMooClip().cloneNode();
-    clip.volume = long ? 0.95 : 0.88;
-    clip.playbackRate = long ? 0.88 : 1;
+    const idx = pickMooVariant(long);
+    const clip = ensureMooClip(idx).cloneNode();
+    clip.volume = long ? 0.92 + Math.random() * 0.06 : 0.8 + Math.random() * 0.12;
     clip.play().catch(() => {
       tone({ freq: 180, dur: long ? 0.7 : 0.38, type: 'sawtooth', gain: 0.07, slide: -70 });
     });
@@ -614,7 +627,8 @@
     toastTimer = setTimeout(() => {
       state.toast = '';
       state.toastKind = '';
-      render();
+      mountToast();
+      lastRenderKey = renderKey();
     }, opts.ms || 1800);
   }
 
@@ -3379,6 +3393,7 @@
     const promptChanged = answeringPromptIsStale();
     if (!promptChanged && editingSheet && (state.settingsOpen || state.overrideOpen)) {
       lastRenderKey = key;
+      mountToast();
       mountCowDock();
       flushChatBubbles();
       return;
@@ -3386,6 +3401,7 @@
     if (!promptChanged && typingChat && state.chatOpen) {
       patchChatUi();
       lastRenderKey = key;
+      mountToast();
       mountCowDock();
       flushChatBubbles();
       return;
@@ -3394,6 +3410,7 @@
       patchAnsweringStatus();
       mountVetoHostPrompt();
       lastRenderKey = key;
+      mountToast();
       mountCowDock();
       flushChatBubbles();
       return;
