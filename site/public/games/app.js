@@ -80,10 +80,13 @@
   let audioCtx = null;
   const mooClipCache = [];
 
-  /** CC0 "Cow - Moo 1" by JarredGibb; variants generated in audio/moos/ */
+  /** 20 distinct CC0 cow-moo recordings in audio/moos/ */
   const MOO_VARIANT_COUNT = 20;
-  const MOO_LONG_VARIANTS = [0, 1, 2, 5, 10, 12, 14, 19];
+  const MOO_LONG_VARIANTS = [0, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19];
   let pendingChatBubbles = [];
+  let mooBag = [];
+  let mooBagLong = null;
+  let lastMooVariant = -1;
 
   function gameById(id) {
     return GAMES.find((game) => game.id === id) || null;
@@ -421,11 +424,26 @@
     return mooClipCache[index];
   }
 
-  function pickMooVariant(long) {
-    if (long) {
-      return MOO_LONG_VARIANTS[Math.floor(Math.random() * MOO_LONG_VARIANTS.length)];
+  function refillMooBag(long) {
+    const pool = long
+      ? MOO_LONG_VARIANTS.slice()
+      : Array.from({ length: MOO_VARIANT_COUNT }, (_, i) => i);
+    for (let i = pool.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
     }
-    return Math.floor(Math.random() * MOO_VARIANT_COUNT);
+    if (pool.length > 1 && pool[0] === lastMooVariant) {
+      [pool[0], pool[1]] = [pool[1], pool[0]];
+    }
+    mooBag = pool;
+    mooBagLong = long;
+  }
+
+  function pickMooVariant(long) {
+    if (!mooBag.length || mooBagLong !== Boolean(long)) refillMooBag(Boolean(long));
+    const idx = mooBag.shift();
+    lastMooVariant = idx;
+    return idx;
   }
 
   function playMoo(long) {
@@ -1868,7 +1886,7 @@
           <li><strong>Answer the question.</strong> Each round, everyone types an answer on their own phone. No peeking. You can change it until time runs out (if the host turned on a timer) or the last cow answers.</li>
           <li><strong>Find the biggest group.</strong> We bucket answers that mean the same thing. The largest bucket scores <strong>+1 point</strong> each (ties and “everyone matched” rounds score nobody).</li>
           <li><strong>Mad Cow.</strong> If you’re the only one who didn’t match anyone, you become the <strong>Mad Cow</strong> (pink cow). Mad Cows can’t win until someone else takes the role.</li>
-          <li><strong>Win the pasture.</strong> First to <strong>${playTo}</strong> points wins (host picks the target). If several cows tie on points at the goal, whoever got there first takes it.</li>
+          <li><strong>Win the pasture.</strong> A cow wins by uniquely having the highest score among every cow that is not the Mad Cow, and that score must be at least <strong>${playTo}</strong> (host picks the target). If two cows tie at the top, keep playing.</li>
         </ol>
         <ul class="howto-tips">
           <li><strong>Veto question</strong> — players can ask the host to skip a bad prompt. The host chooses Keep or Skip.</li>

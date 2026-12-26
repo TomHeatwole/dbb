@@ -44,8 +44,8 @@ const ids = ['a', 'b', 'c', 'd'];
     ['a', 'b'],
   );
   assert.equal(findWinner(players, null), null);
-  assert.equal(findWinner(players, null, 8, ['a']).id, 'a');
-  assert.equal(findWinner(players, null, 8, ['b']).id, 'b');
+  assert.equal(findWinner(players, null, 8, ['a']), null);
+  assert.equal(findWinner(players, null, 8, ['b']), null);
   assert.equal(findWinner(players, 'c'), null);
   const unique = applyScores(players, ['a']);
   assert.equal(findWinner(unique, null).id, 'a');
@@ -57,6 +57,16 @@ const ids = ['a', 'b', 'c', 'd'];
   const players = [{ id: 'a', score: 5 }, { id: 'b', score: 4 }];
   assert.equal(findWinner(players, null, 5).id, 'a');
   assert.equal(findWinner(players, null, 6), null);
+}
+
+{
+  const players = [
+    { id: 'a', score: 9 },
+    { id: 'b', score: 8 },
+    { id: 'c', score: 10 },
+  ];
+  assert.equal(findWinner(players, 'c', 8).id, 'a');
+  assert.equal(findWinner([{ id: 'a', score: 9 }, { id: 'b', score: 9 }], null, 8), null);
 }
 
 {

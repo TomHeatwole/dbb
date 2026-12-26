@@ -58,23 +58,14 @@ export function applyScores(players, scorers) {
   }));
 }
 
-export function findWinner(players, madCowId, targetScore = WIN_SCORE, goalReachedOrder = []) {
+export function findWinner(players, madCowId, targetScore = WIN_SCORE) {
   const goal = Math.max(1, Number(targetScore) || WIN_SCORE);
   const eligible = players.filter((player) => player.id !== madCowId);
   if (!eligible.length) return null;
   const top = Math.max(...eligible.map((player) => Number(player.score || 0)));
   if (top < goal) return null;
   const leaders = eligible.filter((player) => Number(player.score || 0) === top);
-  if (leaders.length === 1) return leaders[0];
-
-  const order = Array.isArray(goalReachedOrder) ? goalReachedOrder : [];
-  const leaderIds = new Set(leaders.map((player) => player.id));
-  for (const id of order) {
-    if (leaderIds.has(id)) {
-      return leaders.find((player) => player.id === id) || null;
-    }
-  }
-  return null;
+  return leaders.length === 1 ? leaders[0] : null;
 }
 
 /** Who crossed the goal line first (for ties at the top). */
