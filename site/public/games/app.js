@@ -642,8 +642,7 @@
     const timing = revealTiming(reveal, room);
     const slide = currentRevealSlide(elapsed, timing, room.holdReveal);
     let beat = 0;
-    if (slide === 'scoreboard') beat = 6;
-    else if (slide === 'winner') beat = 5;
+    if (slide === 'winner') beat = 5;
     else if (slide === 'mad-cow') beat = 4;
     else if (elapsed >= timing.scoresUntil) beat = 3;
     else if (elapsed >= timing.groupsUntil) beat = 2;
@@ -894,7 +893,7 @@
     const madCowEnd = hasMad ? madCowStart + REVEAL_SLIDE_MS : madCowStart;
     const winnerStart = madCowEnd;
     const winnerEnd = hasWinner ? winnerStart + REVEAL_SLIDE_MS : winnerStart;
-    const scoreboardStart = winnerEnd;
+    const revealEnd = winnerEnd;
     return {
       mergeAt,
       groupsUntil,
@@ -903,7 +902,7 @@
       madCowEnd,
       winnerStart,
       winnerEnd,
-      scoreboardStart,
+      revealEnd,
       hasMad,
       hasWinner,
     };
@@ -915,7 +914,9 @@
     if (elapsed < timing.scoresUntil) return 'groups';
     if (timing.hasMad && elapsed < timing.madCowEnd) return 'mad-cow';
     if (timing.hasWinner && elapsed < timing.winnerEnd) return 'winner';
-    return 'scoreboard';
+    if (timing.hasWinner) return 'winner';
+    if (timing.hasMad) return 'mad-cow';
+    return 'groups';
   }
 
   function isJudgingFlowPhase() {
@@ -1608,7 +1609,19 @@
     state.busy = true;
     render();
     try {
-      await api('POST', { action: 'exitTest', code, token: state.token });
+      const payload = {
+        action: 'leave',
+        code,
+        token: state.token,
+        exitTest: true,
+      };
+      let data = await api('POST', payload);
+      if (!data.exitedTest) {
+        data = await api('POST', { action: 'exitTest', code, token: state.token });
+      }
+      if (!data.exitedTest && !data.ok) {
+        throw new Error('Could not exit test mode');
+      }
     } catch (e) {
       state.error = e.message;
       setToast(e.message);
@@ -2337,9 +2350,6 @@
         </div>
       `;
     }
-    if (revealSlide === 'scoreboard') {
-      return `<p class="reveal-slide-lede reveal-slide-scores-hint">Updated scores</p>`;
-    }
     return '';
   }
 
@@ -2355,17 +2365,13 @@
       : null;
     const showGroups = inReveal && revealSlide === 'groups' && (room.holdReveal || elapsed >= timing.mergeAt);
     const showScored = inReveal && revealSlide === 'groups' && (room.holdReveal || elapsed >= timing.groupsUntil);
-    const showScoreboard = inReveal && revealSlide === 'scoreboard';
-
     let title = 'Judging answers';
     let status = judgingStatusLabel(elapsed);
     let progress = Math.min(92, 8 + elapsed / 200);
     if (inReveal) {
-      progress = 100;
-      if (revealSlide === 'scoreboard') {
-        title = 'Round results';
-        status = 'Scores updated';
-      } else if (revealSlide === 'mad-cow') {
+      const done = timing && elapsed >= timing.revealEnd;
+      progress = done ? 100 : Math.min(99, 55 + (elapsed / Math.max(1, timing.revealEnd)) * 44);
+      if (revealSlide === 'mad-cow') {
         title = 'Mad Cow';
         status = 'They stood alone';
       } else if (revealSlide === 'winner') {
@@ -2403,7 +2409,6 @@
       timing,
       showGroups,
       showScored,
-      showScoreboard,
     };
   }
 
@@ -2591,26 +2596,8 @@
         html += '<button class="btn-start keep-going-btn" data-action="resume" type="button">Keep going</button>';
       }
     }
-    if (room.phase === 'reveal' && view.revealSlide === 'scoreboard' && state.role === 'host') {
-      html += '<button class="btn-start next-question-btn" data-action="next-question" type="button">Next question</button>';
-    }
-    return html;
-  }
-
-  function renderJudgingFoot(view) {
-    const { players, showScoreboard } = view;
-    let html = '';
-    if (showScoreboard) {
-      html += `
-        <div class="scoreboard">
-          ${players.slice().sort((a, b) => b.score - a.score).map((p) => `
-            <div class="score-line ${p.madCow ? 'is-mad' : ''}">
-              <span>${escapeHtml(p.name)}${p.madCow ? ' · Mad Cow' : ''}</span>
-              <b>${p.score}</b>
-            </div>
-          `).join('')}
-        </div>
-      `;
+    if (room.phase === 'reveal' && state.role === 'host' && !room.winnerId) {
+      html += '<button class="btn-ghost next-question-btn" data-action="next-question" type="button">Skip to next question</button>';
     }
     return html;
   }
@@ -2703,17 +2690,7 @@
       actions.remove();
     }
     let foot = panel.querySelector('.judging-foot');
-    const footHtml = renderJudgingFoot(view);
-    if (footHtml) {
-      if (!foot) {
-        foot = document.createElement('div');
-        foot.className = 'judging-foot';
-        panel.appendChild(foot);
-      }
-      if (forceContent || foot.innerHTML !== footHtml) foot.innerHTML = footHtml;
-    } else if (foot) {
-      foot.remove();
-    }
+    if (foot) foot.remove();
     if (state.room.phase === 'judging') patchJudgingAnswers();
     applyRevealSideEffects();
     syncHerdViews();
@@ -2726,7 +2703,6 @@
       ? `Round ${room.round} results`
       : `Round ${room.round} · ${playToKicker()}`;
     const actionsHtml = renderJudgingActions(view);
-    const footHtml = renderJudgingFoot(view);
 
     return `
       <header class="brand compact">
@@ -2762,7 +2738,6 @@
               : renderJudgingCards(view.players)}
         </div>
         ${actionsHtml ? `<div class="judging-actions">${actionsHtml}</div>` : ''}
-        ${footHtml ? `<div class="judging-foot">${footHtml}</div>` : ''}
       </section>
     `;
   }
@@ -3022,7 +2997,7 @@
           <div class="settings-utility">
             <button class="btn-join settings-refresh-btn" data-action="refresh-room" type="button" ${state.busy ? 'disabled' : ''}>Refresh game</button>
             <p class="lede">Sync the latest room state if your screen looks stuck.</p>
-            ${state.room?.testMode && state.testAccess ? `
+            ${state.room?.testMode ? `
               <button class="btn-host settings-exit-test-btn" data-action="exit-test" type="button" ${state.busy ? 'disabled' : ''}>Exit test mode</button>
               <p class="lede">Close this bot room and return to the normal game picker.</p>
             ` : ''}
@@ -3197,6 +3172,7 @@
       historyRound: state.historyRound,
       scoreDraft: state.settingsOpen ? state.scoreDraft : null,
       madCowDraft: state.settingsOpen ? state.madCowDraft : null,
+      cowLook: cowLookKey(state.cowLook),
     });
   }
 

@@ -353,8 +353,8 @@ async function loadBanned(sql) {
   return { idx, text };
 }
 
-function isUnderratedPrompt(idx) {
-  return /^most underrated\b/i.test(String(PROMPTS[idx] || ''));
+function isRatedPrompt(idx) {
+  return /^most (underrated|overrated)\b/i.test(String(PROMPTS[idx] || ''));
 }
 
 function isVagueMetaPrompt(idx) {
@@ -374,15 +374,15 @@ function pickPrompt(used, banned) {
   const bannedText = banned?.text instanceof Set ? banned.text : new Set();
   const taken = new Set([...(used || []), ...bannedIdx]);
   const blocked = (idx) => taken.has(idx) || bannedText.has(String(PROMPTS[idx] || '').toLowerCase());
-  const recentUnderrated = (used || []).slice(-6).some((idx) => isUnderratedPrompt(idx));
-  const deprioritizeUnderrated = (idx) => {
-    if (!isUnderratedPrompt(idx)) return false;
-    if (recentUnderrated) return true;
-    return crypto.randomInt(0, 4) !== 0;
-  };
+  const wantRated = crypto.randomInt(0, 100) < 8;
   for (let i = 0; i < 120; i += 1) {
     const idx = crypto.randomInt(0, PROMPTS.length);
-    if (!blocked(idx) && !deprioritizeUnderrated(idx) && !isVagueMetaPrompt(idx)) {
+    if (!blocked(idx) && isRatedPrompt(idx) === wantRated && !isVagueMetaPrompt(idx)) {
+      return { idx, prompt: PROMPTS[idx] };
+    }
+  }
+  for (let idx = 0; idx < PROMPTS.length; idx += 1) {
+    if (!blocked(idx) && isRatedPrompt(idx) === wantRated) {
       return { idx, prompt: PROMPTS[idx] };
     }
   }
@@ -597,7 +597,12 @@ async function finishRevealIfDue(sql, room, players) {
   }
   if (game.holdReveal || game.disputed) return room;
   const started = Date.parse(game.revealStartedAt);
-  const wait = Number(game.revealMs || revealDurationMs(players.length));
+  const reveal = game.reveal || {};
+  const expected = revealDurationMs(players.length, {
+    newMadCow: Boolean(reveal.newMadCow),
+    winnerId: game.winnerId || reveal.winnerId || null,
+  });
+  const wait = Math.min(Number(game.revealMs) || expected, expected);
   if (!Number.isFinite(started) || Date.now() < started + wait) return room;
 
   const result = await advanceFromReveal(sql, room, players);
@@ -1287,13 +1292,23 @@ async function handleCreateTest(req, res, sql) {
     `;
   }
 
+  let firstBotId = null;
   for (let i = 0; i < botNames.length; i += 1) {
     const id = crypto.randomUUID();
-    const token = (!playAsHost && i === 0) ? hostToken : randomToken();
+    const token = randomToken();
     const look = randomBotLook();
+    if (i === 0) firstBotId = id;
     await sql`
       INSERT INTO party_players (id, room_code, name, player_token, cow_look, is_bot)
       VALUES (${id}, ${code}, ${botNames[i]}, ${token}, ${JSON.stringify(look)}::jsonb, true)
+    `;
+  }
+
+  if (!playAsHost && firstBotId) {
+    await sql`
+      UPDATE party_players
+      SET player_token = ${hostToken}
+      WHERE id = ${firstBotId} AND room_code = ${code}
     `;
   }
 
@@ -1433,6 +1448,28 @@ async function handleClaim(req, res, sql) {
   return json(res, 200, { ...snap, playerToken: newToken, playerId });
 }
 
+function wantsExitTest(body) {
+  return body.exitTest === true
+    || body.exitTest === 'true'
+    || body.exitTest === 1
+    || body.exitTestMode === true
+    || body.exitTestMode === 'true';
+}
+
+async function deleteTestRoomIfAllowed(req, res, sql, room, token) {
+  const game = parseState(room);
+  if (!game?.testMode) {
+    return json(res, 409, { error: 'This room is not in test mode' });
+  }
+  const ident = await identify(sql, room, token);
+  const admin = await herdAdminUser(req);
+  if (ident.role === 'guest' && !admin) {
+    return json(res, 403, { error: 'You are not in this herd' });
+  }
+  await sql`DELETE FROM party_rooms WHERE code = ${room.code}`;
+  return json(res, 200, { ok: true, exitedTest: true });
+}
+
 async function handleLeave(req, res, sql) {
   const body = readBody(req);
   const code = normalizeCode(body.code);
@@ -1441,6 +1478,10 @@ async function handleLeave(req, res, sql) {
 
   const room = await loadRoom(sql, code);
   if (!room) return json(res, 200, { ok: true });
+
+  if (wantsExitTest(body)) {
+    return deleteTestRoomIfAllowed(req, res, sql, room, token);
+  }
 
   if (token === room.host_token) {
     await sql`DELETE FROM party_rooms WHERE code = ${code}`;
@@ -1741,21 +1782,14 @@ async function handleCancel(req, res, sql) {
 
 async function handleExitTest(req, res, sql) {
   const body = readBody(req);
-  const gate = await requireMember(sql, body);
-  if (gate.error) return json(res, gate.status, { error: gate.error });
+  const code = normalizeCode(body.code);
+  const token = String(body.token || '');
+  if (code.length !== CODE_LEN) return json(res, 400, { error: 'Missing room' });
+  if (!token) return json(res, 400, { error: 'Missing room' });
 
-  const game = parseState(gate.room);
-  if (!game?.testMode) {
-    return json(res, 409, { error: 'This room is not in test mode' });
-  }
-
-  const admin = await herdAdminUser(req);
-  if (gate.ident.role !== 'host' && !admin) {
-    return json(res, 403, { error: 'Only the host can exit test mode' });
-  }
-
-  await sql`DELETE FROM party_rooms WHERE code = ${gate.code}`;
-  return json(res, 200, { ok: true, exitedTest: true });
+  const room = await loadRoom(sql, code);
+  if (!room) return json(res, 200, { ok: true, exitedTest: true });
+  return deleteTestRoomIfAllowed(req, res, sql, room, token);
 }
 
 async function handleRequestLateJoin(req, res, sql) {

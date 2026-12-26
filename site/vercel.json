@@ -28,7 +28,7 @@
     },
     "api/auth.mjs": {
       "maxDuration": 60,
-      "includeFiles": "lib/games.mjs,lib/herdJudge.mjs,lib/herdScore.mjs,lib/herd-prompts.json,lib/db.mjs,lib/me.mjs,lib/onboard.mjs,lib/playoffHprojCacheApi.mjs,lib/authServer.mjs"
+      "includeFiles": "lib/games.mjs,lib/herdJudge.mjs,lib/herdScore.mjs,lib/herdBots.mjs,lib/herdCowLook.mjs,lib/herd-prompts.json,lib/db.mjs,lib/me.mjs,lib/onboard.mjs,lib/playoffHprojCacheApi.mjs,lib/authServer.mjs,src/utils/adminAccounts.js"
     }
   },
   "rewrites": [

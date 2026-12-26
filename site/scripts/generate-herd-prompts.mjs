@@ -559,7 +559,7 @@ const THINGS = [
   'stuffed animal', 'action figure', 'video game character', 'Nintendo character',
   'Sonic character', 'Pac-Man ghost', 'Tetris piece', 'Mario Kart item',
   'Mario Kart track', 'Mario power-up', 'Zelda item', 'Minecraft mob',
-  'Minecraft block', 'Among Us color', 'Roblox game type',
+  'Minecraft block', 'Among Us color',
   'school supply', 'crayon color', 'recess game', 'PE game',
   'dog name', 'cat name', 'farm animal sound', 'zoo animal', 'sea animal',
   'pizza chain', 'burger chain', 'taco chain', 'coffee chain', 'ice cream chain',
@@ -589,29 +589,29 @@ const CUISINE_DISHES = {
   Mexican: ['taco', 'salsa', 'dessert', 'drink', 'street food', 'breakfast', 'soup', 'dish'],
   Chinese: ['dish', 'dumpling', 'noodle dish', 'rice dish', 'appetizer', 'dessert', 'soup', 'sauce', 'street food'],
   Japanese: ['sushi', 'ramen', 'dish', 'dessert', 'appetizer', 'soup', 'street food', 'noodle dish', 'rice dish'],
-  Thai: ['curry', 'dish', 'noodle dish', 'soup', 'dessert', 'street food', 'drink'],
-  Indian: ['curry', 'dish', 'bread', 'dessert', 'appetizer', 'street food', 'rice dish', 'drink'],
-  Korean: ['barbecue', 'dish', 'soup', 'street food', 'dessert', 'rice dish', 'noodle dish'],
+  Thai: ['curry', 'dish', 'noodle dish', 'soup', 'street food', 'drink'],
+  Indian: ['curry', 'dish', 'bread', 'appetizer', 'street food', 'rice dish', 'drink'],
+  Korean: ['barbecue', 'dish', 'soup', 'street food', 'rice dish', 'noodle dish'],
   Greek: ['dish', 'salad', 'dessert', 'appetizer', 'dip', 'bread', 'cheese'],
   French: ['pastry', 'dessert', 'dish', 'cheese', 'bread', 'sauce', 'soup', 'breakfast'],
-  Spanish: ['dish', 'tapas', 'dessert', 'rice dish', 'soup', 'drink'],
-  Vietnamese: ['pho', 'dish', 'sandwich', 'noodle dish', 'street food', 'dessert', 'soup'],
+  Spanish: ['dish', 'tapas', 'rice dish', 'soup', 'drink'],
+  Vietnamese: ['pho', 'dish', 'sandwich', 'noodle dish', 'street food', 'soup'],
   American: ['dish', 'dessert', 'breakfast', 'sandwich', 'burger', 'comfort food', 'pie'],
   Southern: ['dish', 'fried chicken', 'dessert', 'breakfast', 'comfort food', 'biscuit', 'pie'],
-  Cajun: ['dish', 'seafood dish', 'rice dish', 'soup', 'dessert'],
-  Mediterranean: ['dish', 'dip', 'salad', 'dessert', 'appetizer', 'bread'],
-  Caribbean: ['dish', 'rice dish', 'dessert', 'drink', 'street food'],
-  German: ['dish', 'sausage', 'dessert', 'bread', 'pretzel'],
-  Irish: ['dish', 'breakfast', 'stew', 'bread', 'dessert'],
-  Turkish: ['dish', 'dessert', 'street food', 'bread', 'kebab', 'breakfast'],
-  Lebanese: ['dish', 'dip', 'bread', 'dessert', 'street food', 'appetizer'],
-  Filipino: ['dish', 'dessert', 'breakfast', 'street food', 'rice dish'],
-  Hawaiian: ['dish', 'dessert', 'drink', 'breakfast', 'plate lunch'],
+  Cajun: ['dish', 'seafood dish', 'rice dish', 'soup'],
+  Mediterranean: ['dish', 'dip', 'salad', 'appetizer', 'bread'],
+  Caribbean: ['dish', 'rice dish', 'drink', 'street food'],
+  German: ['dish', 'sausage', 'bread', 'pretzel'],
+  Irish: ['dish', 'breakfast', 'stew', 'bread'],
+  Turkish: ['dish', 'street food', 'bread', 'kebab', 'breakfast'],
+  Lebanese: ['dish', 'dip', 'bread', 'street food', 'appetizer'],
+  Filipino: ['dish', 'breakfast', 'street food', 'rice dish'],
+  Hawaiian: ['dish', 'drink', 'breakfast', 'plate lunch'],
   'Tex-Mex': ['dish', 'taco', 'enchilada', 'queso', 'fajita'],
-  barbecue: ['meat', 'side', 'sauce', 'dessert', 'sandwich'],
-  'soul food': ['dish', 'side', 'dessert', 'breakfast', 'fried chicken'],
+  barbecue: ['meat', 'side', 'sauce', 'sandwich'],
+  'soul food': ['dish', 'side', 'breakfast', 'fried chicken'],
   diner: ['breakfast', 'burger', 'milkshake', 'pie', 'sandwich', 'side'],
-  steakhouse: ['steak', 'side', 'dessert', 'appetizer', 'salad'],
+  steakhouse: ['steak', 'side', 'appetizer', 'salad'],
   seafood: ['dish', 'appetizer', 'soup', 'sandwich', 'fry'],
 };
 
@@ -917,6 +917,11 @@ const REJECT = [
     /Halloween party food/i,
     /lunch food/i,
     /dinner food/i,
+  /\broblox\b/i,
+  /\b(thai|indian|korean|spanish|vietnamese|cajun|mediterranean|caribbean|german|irish|turkish|lebanese|filipino|hawaiian|ethiopian|nigerian|moroccan|peruvian|jamaican) dessert\b/i,
+  /^Best dessert from (Thailand|India|Korea|Spain|Vietnam|Germany|Ireland|Turkey|Lebanon|Brazil|Jamaica|Ethiopia|Morocco|Peru|Cuba|Portugal|Poland|Argentina|Colombia|Sweden|Canada|Australia|Scotland|Belgium|Switzerland|Austria|Egypt|Israel|Nigeria)$/i,
+  /^Most (overrated|underrated) (Italian|Mexican|Chinese|Japanese|Thai|Indian|Korean|Greek|French|Spanish|Vietnamese|American|Southern|Cajun|Mediterranean|Caribbean|German|Irish|Turkish|Lebanese|Filipino|Hawaiian|Tex-Mex|barbecue|soul food|diner|steakhouse|seafood)\b/i,
+  /^Most (overrated|underrated) (food|dish|dessert|street food) from /i,
   /laptop sticker/i,
   /desk toy/i,
   /fidget/i,
@@ -984,8 +989,6 @@ function build() {
   for (const [cuisine, items] of Object.entries(CUISINE_DISHES)) {
     for (const item of items) {
       add(`Best ${cuisine} ${item}`);
-      add(`Worst ${cuisine} ${item}`);
-      add(`Most overrated ${cuisine} ${item}`);
       add(`The most famous ${cuisine} ${item}`);
       add(`A classic ${cuisine} ${item}`);
       add(`The first ${cuisine} ${item} that comes to mind`);
@@ -1913,9 +1916,10 @@ function build() {
   for (const country of FOOD_COUNTRIES) {
     add(`Best food from ${country}`);
     add(`Best dish from ${country}`);
-    add(`Best dessert from ${country}`);
+    if (['Italy', 'Mexico', 'China', 'Japan', 'France', 'America', 'Greece'].includes(country)) {
+      add(`Best dessert from ${country}`);
+    }
     add(`Best street food from ${country}`);
-    add(`Most overrated food from ${country}`);
     add(`The most famous food from ${country}`);
     add(`The first food from ${country} that comes to mind`);
   }
@@ -1946,21 +1950,35 @@ function build() {
     }
   }
 
-  let i = 0;
-  while (out.length < 10000 && i < 20000) {
-    const topic = moreTopics[i % moreTopics.length];
-    const standard = [
-      `Name ${/^[aeiou]/i.test(topic) ? 'an' : 'a'} ${topic}`,
-      `Best ${topic}`,
-      `Worst ${topic}`,
-      `The first ${topic} that comes to mind`,
-      `Most overrated ${topic}`,
-      `Weirdest ${topic}`,
-    ];
-    // ~1/24 of filler prompts use “underrated”; the rest rotate through standard frames.
-    const prompt = (i % 24 === 23) ? `Most underrated ${topic}` : standard[i % standard.length];
-    add(prompt);
-    i += 1;
+  const fillerFrames = [
+    (topic) => `Name ${/^[aeiou]/i.test(topic) ? 'an' : 'a'} ${topic}`,
+    (topic) => `Best ${topic}`,
+    (topic) => `Worst ${topic}`,
+    (topic) => `The first ${topic} that comes to mind`,
+    (topic) => `Most overrated ${topic}`,
+    (topic) => `Weirdest ${topic}`,
+    (topic) => `Most underrated ${topic}`,
+    (topic) => `${/^[aeiou]/i.test(topic) ? 'An' : 'A'} ${topic} everyone knows`,
+    (topic) => `${/^[aeiou]/i.test(topic) ? 'An' : 'A'} ${topic} from childhood`,
+    (topic) => `A classic ${topic}`,
+    (topic) => `The most famous ${topic}`,
+    (topic) => `${/^[aeiou]/i.test(topic) ? 'An' : 'A'} ${topic} you would pick first`,
+    (topic) => `A popular ${topic}`,
+    (topic) => `The most popular ${topic}`,
+    (topic) => `A favorite ${topic}`,
+    (topic) => `A go-to ${topic}`,
+    (topic) => `A great ${topic}`,
+  ];
+  for (const frame of fillerFrames) {
+    for (const topic of moreTopics) {
+      if (out.length >= 10000) break;
+      const prompt = frame(topic);
+      if (/from childhood/i.test(prompt) && /steak|coffee|cocktail|wine|beer|airline|pharmacy|laundry|soap|toothpaste|shampoo|battery|trash bag|paper towel|hotel chain|rideshare/.test(topic)) {
+        continue;
+      }
+      add(prompt);
+    }
+    if (out.length >= 10000) break;
   }
 
   return out.slice(0, 10000);
