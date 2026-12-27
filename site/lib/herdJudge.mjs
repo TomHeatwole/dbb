@@ -131,6 +131,7 @@ Group answers that mean the same thing for THIS prompt. Be reasonably generous w
 Do not group answers that are merely related. "Cat" and "Dog" are different. "Summer" and "Spring" are different.
 Answers that are exactly "${HERD_NO_ANSWER}" (timed out with nothing typed) must each be in their own group of one. Never match "No Answer" to anything else, not even another "No Answer".
 Every answer number must appear in exactly one group.
+Adult, crude, or NSFW answers are allowed. Group them the same way as any other answers.
 Return JSON only: {"groups":[{"label":"short label","members":[1,2]}]}`;
 
   const user = `Prompt: ${prompt}\n\nAnswers:\n${numbered}`;

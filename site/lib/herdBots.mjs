@@ -127,7 +127,8 @@ Write one answer for each AI cow.
 Return JSON only: {"answers":["..."]} with exactly ${count} strings.
 Each answer must be 1 to 40 characters.
 Make at least two answers the same or clearly synonymous so scoring can happen.
-Keep the rest plausible for the prompt.`;
+Keep the rest plausible for the prompt.
+Adult, crude, or NSFW party-game answers are allowed when the prompt calls for them.`;
 
   const user = `Prompt: ${prompt}\nAI cows: ${count}`;
 

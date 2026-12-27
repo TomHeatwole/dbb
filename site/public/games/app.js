@@ -1890,6 +1890,7 @@
         </ol>
         <ul class="howto-tips">
           <li><strong>Veto question</strong> — players can ask the host to skip a bad prompt. The host chooses Keep or Skip.</li>
+          <li><strong>Adult questions</strong> — some prompts are NSFW. Veto anything the herd does not want.</li>
           <li><strong>Dispute results</strong> — after scores show, players can flag a round for the host to fix grouping.</li>
           <li><strong>Settings</strong> — peek at past questions anytime; host can adjust scores or cancel the game.</li>
         </ul>

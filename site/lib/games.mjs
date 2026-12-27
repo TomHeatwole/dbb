@@ -51,9 +51,19 @@ const ANSWER_TIMER_MAX = 120;
 const CHAT_MAX = 140;
 const CHAT_KEEP = 80;
 
-const PROMPTS = JSON.parse(
+const BASE_PROMPTS = JSON.parse(
   fs.readFileSync(new URL('./herd-prompts.json', import.meta.url), 'utf8'),
 );
+const EXTRA_PROMPTS = JSON.parse(
+  fs.readFileSync(new URL('./herd-prompts-extra.json', import.meta.url), 'utf8'),
+);
+const SPORT_EXTRAS = Array.isArray(EXTRA_PROMPTS.sports) ? EXTRA_PROMPTS.sports : [];
+const FINANCE_EXTRAS = Array.isArray(EXTRA_PROMPTS.finance) ? EXTRA_PROMPTS.finance : [];
+const NSFW_EXTRAS = Array.isArray(EXTRA_PROMPTS.nsfw) ? EXTRA_PROMPTS.nsfw : [];
+const PROMPTS = [...BASE_PROMPTS, ...SPORT_EXTRAS, ...FINANCE_EXTRAS, ...NSFW_EXTRAS];
+const SPORT_START = BASE_PROMPTS.length;
+const FINANCE_START = SPORT_START + SPORT_EXTRAS.length;
+const NSFW_START = FINANCE_START + FINANCE_EXTRAS.length;
 
 let schemaReady = false;
 
@@ -399,6 +409,15 @@ function isRatedPrompt(idx) {
   return /^most (underrated|overrated)\b/i.test(String(PROMPTS[idx] || ''));
 }
 
+const FOOD_PROMPT_RE = /\b(foods?|snacks?|meals?|dish(?:es)?|cuisine|restaurants?|steakhouse|lunch(?:es)?|dinner|breakfast|brunch|supper|leftovers?|appetizers?|desserts?|drinks?|eats?|eating|cook|cooking|taste|tasty|tastiest|flavou?rs?|toppings?|fillings?|pizza|burgers?|tacos?|nachos?|hot dogs?|sandwich(?:es)?|bagels?|toast|pancakes?|waffles?|oatmeal|yogurts?|ice cream|milkshakes?|sundaes?|cookies?|cakes?|pies?|doughnuts?|donuts?|muffins?|candy|candies|chocolate|chips?|popcorn|sodas?|juice|coffee|tea|cereal|soups?|salads?|pasta|cheese|breads?|fruits?|vegetables?|herbs?|spices?|condiments?|sauces?|wings?|barbecue|bbq|steaks?|ramen|sushi|burritos?|dumplings?|curry|noodles?|seafood|bacon|potatoes|potato|fries|fry|smoothie|boba|lemonade|guacamole|salsa|hummus|chili|stew|lasagna|spaghetti|pretzels?|crackers?|granola|pastry|pastries|bakery|croissant|biscuits?|cornbread|casserole|potluck|lunchbox|vending|gelato|latte|omelett?es?|syrup|honey|mayo|ketchup|mustard|relish|pickles?|olives?|mushrooms?|berr(?:y|ies)|melons?|citrus|nuts?|beans?|rice|nuggets?|kebab|gravy|dips?|butter|milk|cream|cocktail|beer|wine|espresso|cappuccino|mocha|cocoa|coke|cola|pepperoni|pumpkin spice|thanksgiving|cookout|picnic basket|drive-thru|fast food|street food|comfort food|side dish|school lunch|vending machine|gas station snack|movie theater candy|movie snack|eggs?|eggnog|sausages?|apples?|chicken|fish|pepper|gum|gummy|turkey|ham|pork|beef|lamb|onion|garlic|sugar|flour|dough|grill|baked?|chef|menu|combo|treats?|sweet|savory|spicy|oil|mint|caramel|shortbread|gingerbread|banana|cinnamon|vanilla|brownie|frosting|marshmallow|jelly|jam|trail mix|chowder|stuffing|vinegar|diner|parfait|protein bar|blondie|s.?mores?|pho|enchiladas?|fajitas?|quesadillas?|churros?|cannoli|avocado|ranch|pesto)\b/i;
+
+function isFoodPrompt(idx) {
+  const prompt = String(PROMPTS[idx] || '');
+  if (/\bkitchen (tool|appliance)s?\b/i.test(prompt)) return false;
+  if (/\bgoldfish\b/i.test(prompt)) return false;
+  return FOOD_PROMPT_RE.test(prompt);
+}
+
 function isVagueMetaPrompt(idx) {
   const prompt = String(PROMPTS[idx] || '');
   if (/\b(season|month|day of the week|holiday|chore|job) everyone knows\b/i.test(prompt)) {
@@ -411,28 +430,79 @@ function isVagueMetaPrompt(idx) {
   return false;
 }
 
+const SPORT_PROMPT_RE = /\b(sports?|nfl|nba|mlb|nhl|mls|olympic|soccer|football|basketball|baseball|hockey|tennis|golf|boxing|racing|quarterback|pitcher|goalie|super bowl|world series|world cup|premier league|touchdown|home run|slam dunk|athlete|stadium|ballpark|mascot|march madness|fantasy football)\b/i;
+const FINANCE_PROMPT_RE = /\b(money|cash|dollars?|bank|loan|mortgage|invest(?:ment|ing)?|stocks?|crypto|bitcoin|tax(?:es)?|salary|paycheck|budget|credit card|interest|rent|wealth|rich|broke|wallet|financ(?:e|ial)|401k|ira|inflation|recession|allowance|lottery|subscription|venmo|raise|refund|tipping|tips?)\b/i;
+
+function promptKind(idx) {
+  if (idx >= NSFW_START) return 'nsfw';
+  if (idx >= FINANCE_START) return 'finance';
+  if (idx >= SPORT_START) return 'sport';
+  if (isFoodPrompt(idx)) return 'food';
+  const prompt = String(PROMPTS[idx] || '');
+  if (SPORT_PROMPT_RE.test(prompt)) return 'sport';
+  if (FINANCE_PROMPT_RE.test(prompt)) return 'finance';
+  return 'general';
+}
+
+const PROMPT_BUCKETS = {
+  food: [],
+  sport: [],
+  finance: [],
+  nsfw: [],
+  general: [],
+};
+for (let idx = 0; idx < PROMPTS.length; idx += 1) {
+  PROMPT_BUCKETS[promptKind(idx)].push(idx);
+}
+
+function rollPromptKind() {
+  const roll = crypto.randomInt(0, 100);
+  if (roll < 15) return 'food';
+  if (roll < 20) return 'sport';
+  if (roll < 25) return 'finance';
+  if (roll < 65) return 'nsfw';
+  return 'general';
+}
+
+function pickFromBucket(bucket, blocked, wantRated, allowVague) {
+  if (!bucket.length) return null;
+  for (let i = 0; i < 80; i += 1) {
+    const idx = bucket[crypto.randomInt(0, bucket.length)];
+    if (blocked(idx)) continue;
+    if (wantRated && !isRatedPrompt(idx)) continue;
+    if (!allowVague && isVagueMetaPrompt(idx)) continue;
+    return { idx, prompt: PROMPTS[idx] };
+  }
+  for (const idx of bucket) {
+    if (blocked(idx)) continue;
+    if (wantRated && !isRatedPrompt(idx)) continue;
+    if (!allowVague && isVagueMetaPrompt(idx)) continue;
+    return { idx, prompt: PROMPTS[idx] };
+  }
+  return null;
+}
+
 function pickPrompt(used, banned) {
   const bannedIdx = banned?.idx instanceof Set ? banned.idx : new Set(banned || []);
   const bannedText = banned?.text instanceof Set ? banned.text : new Set();
   const taken = new Set([...(used || []), ...bannedIdx]);
   const blocked = (idx) => taken.has(idx) || bannedText.has(String(PROMPTS[idx] || '').toLowerCase());
   const wantRated = crypto.randomInt(0, 100) < 8;
-  for (let i = 0; i < 120; i += 1) {
-    const idx = crypto.randomInt(0, PROMPTS.length);
-    if (!blocked(idx) && isRatedPrompt(idx) === wantRated && !isVagueMetaPrompt(idx)) {
+  const kind = rollPromptKind();
+  const bucket = PROMPT_BUCKETS[kind] || PROMPT_BUCKETS.general;
+  return (
+    pickFromBucket(bucket, blocked, wantRated, false)
+    || pickFromBucket(bucket, blocked, false, false)
+    || pickFromBucket(bucket, blocked, false, true)
+    || pickFromBucket(PROMPT_BUCKETS.general, blocked, false, true)
+    || (() => {
+      for (let idx = 0; idx < PROMPTS.length; idx += 1) {
+        if (!blocked(idx)) return { idx, prompt: PROMPTS[idx] };
+      }
+      const idx = crypto.randomInt(0, PROMPTS.length);
       return { idx, prompt: PROMPTS[idx] };
-    }
-  }
-  for (let idx = 0; idx < PROMPTS.length; idx += 1) {
-    if (!blocked(idx) && isRatedPrompt(idx) === wantRated) {
-      return { idx, prompt: PROMPTS[idx] };
-    }
-  }
-  for (let idx = 0; idx < PROMPTS.length; idx += 1) {
-    if (!blocked(idx)) return { idx, prompt: PROMPTS[idx] };
-  }
-  const idx = crypto.randomInt(0, PROMPTS.length);
-  return { idx, prompt: PROMPTS[idx] };
+    })()
+  );
 }
 
 function publicHistory(history) {
