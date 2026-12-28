@@ -243,16 +243,20 @@ export function matchupVoters(matchup, playerIds) {
   return (playerIds || []).filter((id) => !authors.has(id));
 }
 
+export function seatedRansomIds(game, playerIds) {
+  return (playerIds || []).filter((id) => (game.assignments?.[id] || []).length > 0);
+}
+
 export function allNotesIn(game, playerIds) {
   return (game.matchups || []).every((match) =>
     (match.playerIds || []).every((id) => noteIsSubmitted(match.notes?.[id])),
-  ) && (playerIds || []).every((id) => (game.assignments?.[id] || []).length === 2);
+  ) && seatedRansomIds(game, playerIds).every((id) => (game.assignments?.[id] || []).length === 2);
 }
 
 export function allVotesIn(game, playerIds) {
   const match = game.matchups?.[game.voteIndex];
   if (!match) return true;
-  const voters = matchupVoters(match, playerIds);
+  const voters = matchupVoters(match, seatedRansomIds(game, playerIds));
   return voters.every((id) => match.votes?.[id]);
 }
 
@@ -348,16 +352,16 @@ export function publicRansomView(game, ident, players) {
           game.phase === 'voting'
           && game.voteOpen
           && youId
-          && matchupVoters(voteMatch, playerIds).includes(youId)
+          && matchupVoters(voteMatch, seatedRansomIds(game, playerIds)).includes(youId)
           && !voteMatch.votes?.[youId],
         ),
         yourVote: youId ? voteMatch.votes?.[youId] || null : null,
         voteCount: game.phase === 'voting' || reveal
-          ? matchupVoters(voteMatch, playerIds).filter((id) => voteMatch.votes?.[id]).length
+          ? matchupVoters(voteMatch, seatedRansomIds(game, playerIds)).filter((id) => voteMatch.votes?.[id]).length
           : 0,
-        voterCount: matchupVoters(voteMatch, playerIds).length,
+        voterCount: matchupVoters(voteMatch, seatedRansomIds(game, playerIds)).length,
         waitingOn: game.phase === 'voting'
-          ? matchupVoters(voteMatch, playerIds).filter((id) => !voteMatch.votes?.[id]).length
+          ? matchupVoters(voteMatch, seatedRansomIds(game, playerIds)).filter((id) => !voteMatch.votes?.[id]).length
           : 0,
       }
       : null,

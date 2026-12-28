@@ -1912,7 +1912,9 @@ h1.prompt {
   gap: 6px;
 }
 
-.settings-refresh-btn {
+.settings-refresh-btn,
+.settings-leave-btn,
+.settings-exit-test-btn {
   width: 100%;
 }
 

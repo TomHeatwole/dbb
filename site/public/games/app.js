@@ -1710,12 +1710,12 @@
     } else if (room.phase === 'answering' && document.activeElement?.id !== 'herd-answer' && room.you?.answer) {
       state.answerDraft = room.you.answer;
     }
-    if (room.phase === 'lobby') {
+    if (room.phase === 'lobby' && prevPhase && prevPhase !== 'lobby') {
       state.overrideOpen = false;
       state.manualJudge = false;
       state.historyRound = null;
       state.settingsOpen = false;
-      state.settingsTab = 'history';
+      state.settingsTab = isRansom() ? 'howto' : 'history';
     }
     if (room.disputed && state.role === 'host' && !state._openedDispute) {
       state._openedDispute = true;
@@ -1812,7 +1812,7 @@
         state.code = code;
         state.gameId = gameId;
         state.screen = 'menu';
-        state.error = 'You were removed from this herd';
+        state.error = isRansom() ? 'You were removed from this room' : 'You were removed from this herd';
         setUrl(gameUrl(gameId, code), true);
         state.inviteJoin = true;
         await openReclaimForCode(code);
@@ -2025,7 +2025,8 @@
         action: 'requestLateJoin',
         code: state.code,
         name: state.name,
-        cowLook: normalizeCowLook(state.cowLook),
+        cowLook: isRansom() ? normalizeRansomLook(state.ransomLook) : normalizeCowLook(state.cowLook),
+        look: isRansom() ? normalizeRansomLook(state.ransomLook) : undefined,
       });
       state.lateJoinRequestId = data.requestId;
       state.lateJoinPending = true;
@@ -2426,6 +2427,7 @@
     }
     clearSession(code);
     document.body.classList.remove('is-mad-cow');
+    state.settingsOpen = false;
     state.screen = 'menu';
     state.gameId = gameId;
     state.room = null;
@@ -2657,9 +2659,13 @@
             `}
             <label for="player-name">Your name</label>
             <input id="player-name" class="name-input" type="text" maxlength="16" autocomplete="nickname" value="${escapeAttr(state.name)}" />
-            <button class="btn-join" type="submit" ${state.busy ? 'disabled' : ''}>Join Ransom</button>
+            <button class="btn-join" type="submit" ${state.busy || state.lateJoinPending ? 'disabled' : ''}>${
+              state.lateJoinPending ? 'Waiting on the host…' : state.lateJoinOpen ? 'Request to join' : 'Join Ransom'
+            }</button>
+            ${state.lateJoinOpen ? '' : `
             <button class="btn-host" data-action="stream-tv-host" type="button" ${state.busy ? 'disabled' : ''}>Stream TV Host</button>
             <p class="lede ransom-stream-note">Watch the same TV screen from far away. You can also run the host controls.</p>
+            `}
           </form>
     `;
     return `
@@ -2669,7 +2675,12 @@
         <p>${state.inviteJoin ? 'You’re invited' : 'Host on the TV. Play from phones.'}</p>
       </header>
       <section class="panel">
-        ${state.inviteJoin ? `
+        ${state.lateJoinPending ? renderLateJoinWaiting() : state.reclaimOpen ? renderReclaimPanel() : state.lateJoinOpen ? `
+          <h2>Join late</h2>
+          <p class="lede">Room <strong>${escapeHtml(state.code)}</strong> is already playing. The host must approve you.</p>
+          ${joinForm}
+          <button class="btn-ghost" data-action="late-join-back" type="button">Back</button>
+        ` : state.inviteJoin ? `
           <h2>Join Ransom</h2>
           <p class="lede">Pick a name. You’ll choose a disguise in the lobby.</p>
           ${joinForm}
@@ -4419,6 +4430,18 @@
     return `<button class="settings-fab" data-action="settings" type="button" aria-label="Settings"><span class="settings-fab-icon" aria-hidden="true">⚙</span><span class="settings-fab-text">Settings</span></button>`;
   }
 
+  function leaveGameLabel() {
+    if (state.streamHost || state.room?.streamHost) return 'Leave stream';
+    if (state.role === 'host') return 'Close room';
+    return 'Leave game';
+  }
+
+  function leaveGameHint() {
+    if (state.streamHost || state.room?.streamHost) return 'Stop watching this TV screen. The room stays open.';
+    if (state.role === 'host') return 'End this room for everyone.';
+    return 'Leave this game. You can reclaim your spot from the invite link.';
+  }
+
   function renderChatButton() {
     if (!state.room) return '';
     if (isRansom() && state.role === 'host' && !state.room.hostIsPlayer) return '';
@@ -4629,6 +4652,8 @@
               <button class="btn-host settings-exit-test-btn" data-action="exit-test" type="button" ${state.busy ? 'disabled' : ''}>Exit test mode</button>
               <p class="lede">Close this bot room and return to the normal game picker.</p>
             ` : ''}
+            <button class="btn-ghost settings-leave-btn" data-action="leave" type="button" ${state.busy ? 'disabled' : ''}>${leaveGameLabel()}</button>
+            <p class="lede">${leaveGameHint()}</p>
           </div>
           <div class="settings-tabs">
             ${host && isHerd() && state.room?.phase === 'lobby' ? `<button class="btn-ghost ${state.settingsTab === 'game' ? 'is-on' : ''}" data-action="settings-game" type="button">Game</button>` : ''}
@@ -4639,17 +4664,18 @@
             }</button>` : ''}
             <button class="btn-ghost ${state.settingsTab === 'howto' ? 'is-on' : ''}" data-action="settings-howto" type="button">How to play</button>
             ${isHerd() ? `<button class="btn-ghost ${state.settingsTab === 'history' ? 'is-on' : ''}" data-action="settings-history" type="button">Previous questions</button>` : ''}
-            ${host && isHerd() && state.room?.phase !== 'lobby' ? `<button class="btn-ghost ${state.settingsTab === 'scores' ? 'is-on' : ''}" data-action="settings-scores" type="button">Scores</button>` : ''}
+            ${host && state.room?.phase !== 'lobby' ? `<button class="btn-ghost ${state.settingsTab === 'scores' ? 'is-on' : ''}" data-action="settings-scores" type="button">Scores</button>` : ''}
           </div>
           ${state.settingsTab === 'howto' ? `<div class="howto-settings">${renderHowToPlayBody()}</div>` : state.settingsTab === 'players' && host ? renderHostPlayersSettings() : state.settingsTab === 'game' && host ? renderGameOptionsEditor({ showLockedNote: true }) : state.settingsTab === 'scores' && host ? `
             <div class="override-list">
               ${(state.room?.players || []).map((p) => `
                 <label class="override-row">
                   <span>${escapeHtml(p.name)}</span>
-                  <input class="score-input" data-score-id="${escapeAttr(p.id)}" type="number" min="0" max="99" value="${escapeAttr(state.scoreDraft[p.id] ?? p.score ?? 0)}" />
+                  <input class="score-input" data-score-id="${escapeAttr(p.id)}" type="number" min="0" max="${isRansom() ? '9999' : '99'}" value="${escapeAttr(state.scoreDraft[p.id] ?? p.score ?? 0)}" />
                 </label>
               `).join('')}
             </div>
+            ${isHerd() ? `
             <label class="override-row">
               <span>Mad Cow</span>
               <select class="mad-select" data-mad-cow="1">
@@ -4659,6 +4685,7 @@
                 `).join('')}
               </select>
             </label>
+            ` : ''}
             <button class="btn-start" data-action="save-scores" type="button">Save scores</button>
             ${state.room?.phase !== 'lobby' ? `
               <button class="btn-host" data-action="cancel-game" type="button">Cancel game</button>

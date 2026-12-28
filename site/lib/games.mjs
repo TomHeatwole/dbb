@@ -1693,7 +1693,8 @@ async function handleVoteNote(req, res, sql) {
   if (!game.voteOpen) return json(res, 409, { error: 'Wait for the TV to finish reading' });
   const match = game.matchups?.[game.voteIndex];
   const players = await loadPlayers(sql, gate.code);
-  if (!match || !matchupVoters(match, players.map((p) => p.id)).includes(gate.ident.player.id)) {
+  const seated = players.map((p) => p.id).filter((id) => (game.assignments?.[id] || []).length);
+  if (!match || !matchupVoters(match, seated).includes(gate.ident.player.id)) {
     return json(res, 403, { error: 'You sat this matchup out' });
   }
   const choice = String(body.choiceId || '');
@@ -1864,6 +1865,25 @@ async function removePlayerFromRoom(sql, code, room, playerId) {
     next.madCowId = null;
     dirty = true;
     await sql`UPDATE party_players SET is_pink = false WHERE room_code = ${code}`;
+  }
+  if (room.game_id === 'ransom' && game.phase && game.phase !== 'lobby') {
+    next.matchups = (game.matchups || []).map((match) => {
+      const notes = { ...(match.notes || {}) };
+      if ((match.playerIds || []).includes(playerId) && !noteIsSubmitted(notes[playerId])) {
+        notes[playerId] = {
+          pieces: Array.isArray(notes[playerId]?.pieces) ? notes[playerId].pieces : [],
+          submittedAt: new Date().toISOString(),
+        };
+      }
+      const votes = { ...(match.votes || {}) };
+      delete votes[playerId];
+      return { ...match, notes, votes };
+    });
+    if (next.assignments) {
+      const { [playerId]: _drop, ...rest } = next.assignments;
+      next.assignments = rest;
+    }
+    dirty = true;
   }
   if (dirty) {
     await saveRoomState(sql, code, room.status === 'lobby' ? 'lobby' : (game.phase || room.status), next);
@@ -2197,7 +2217,6 @@ async function handleMoo(req, res, sql) {
 
 async function resetToLobby(sql, code) {
   const room = await loadRoom(sql, code);
-  const targetScore = roomTargetScore(room);
   await sql`
     UPDATE party_players
     SET score = 0, is_pink = false
@@ -2206,6 +2225,16 @@ async function resetToLobby(sql, code) {
   await sql`DELETE FROM party_answers WHERE room_code = ${code}`;
   await sql`DELETE FROM party_moos WHERE room_code = ${code}`;
   const prevGame = parseState(room);
+  if (room.game_id === 'ransom') {
+    await saveRoomState(sql, code, 'lobby', {
+      hostPlays: Boolean(prevGame?.hostPlays),
+      testMode: Boolean(prevGame?.testMode),
+      botHost: Boolean(prevGame?.botHost),
+      tvRead: Boolean(prevGame?.tvRead),
+    });
+    return;
+  }
+  const targetScore = roomTargetScore(room);
   await saveRoomState(sql, code, 'lobby', {
     hostPlays: Boolean(prevGame?.hostPlays),
     options: {
@@ -2393,7 +2422,7 @@ async function handleRequestLateJoin(req, res, sql) {
   const request = {
     id: crypto.randomUUID(),
     name,
-    cowLook: cowLookFromBody(body),
+    cowLook: room.game_id === 'ransom' ? ransomLookFromBody(body) : cowLookFromBody(body),
     requestedAt: new Date().toISOString(),
   };
   await patchGameState(sql, room, {
@@ -2465,7 +2494,8 @@ async function handleApproveLateJoin(req, res, sql) {
 
   const id = crypto.randomUUID();
   const playerToken = randomToken();
-  const cowLook = request.cowLook || cowLookFromBody({});
+  const cowLook = request.cowLook
+    || (gate.room.game_id === 'ransom' ? ransomLookFromBody({}) : cowLookFromBody({}));
   try {
     await sql`
       INSERT INTO party_players (id, room_code, name, player_token, cow_look)
@@ -2839,6 +2869,12 @@ async function handleEditScores(req, res, sql) {
   if (body.madCowId === null || body.madCowId === '') madCowId = null;
   else if (typeof body.madCowId === 'string' && players.some((p) => p.id === body.madCowId)) {
     madCowId = body.madCowId;
+  }
+
+  if (gate.room.game_id === 'ransom') {
+    await writeBoard(sql, gate.code, players, scores, null);
+    const room = await loadRoom(sql, gate.code);
+    return json(res, 200, await snapshot(sql, room, gate.token, 0));
   }
 
   await writeBoard(sql, gate.code, players, scores, madCowId);
