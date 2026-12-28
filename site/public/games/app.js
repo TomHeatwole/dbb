@@ -78,6 +78,7 @@
     ransomFilter: '',
     ransomHostPage: '',
     ransomHostMatchId: '',
+    ransomIntroStarted: false,
     ransomRevealTick: 0,
     ransomTvPulse: '',
     streamHost: false,
@@ -2144,6 +2145,28 @@
     }
   }
 
+  async function saveRansomWriteSec() {
+    if (state.role !== 'host' || state.room?.phase !== 'lobby' || !state.room?.code) return;
+    const writeSec = Number(app.querySelector('.ransom-write-sec')?.value);
+    if (!RANSOM_WRITE_SEC_CHOICES.includes(writeSec) || writeSec === ransomWriteSecFromRoom()) return;
+    state.busy = true;
+    render();
+    try {
+      const data = await api('POST', {
+        action: 'setOptions',
+        code: state.room.code,
+        token: state.token,
+        writeSec,
+      });
+      applyRoom(data.room);
+    } catch (e) {
+      setToast(e.message);
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
   async function saveGameOptions() {
     if (state.role !== 'host' || state.room?.phase !== 'lobby' || !state.room?.code) return;
     const targetScore = Number(app.querySelector('.target-score-select')?.value);
@@ -2465,9 +2488,9 @@
         <ol class="howto-steps">
           <li><strong>Host on a TV.</strong> Open Ransom on the device you’ll stream or plug into the TV. That screen is the shared board — it is not a player.</li>
           <li><strong>Join from phones.</strong> Players go to ${escapeHtml(location.host)}/games/ransom, enter the room code, and pick a name. Need at least 3 players.</li>
-          <li><strong>Two prompts each round.</strong> You are paired against two other people. You and your opponent get the same prompt and the same pile of magazine words.</li>
+          <li><strong>Two prompts each round.</strong> You are paired against two other people. You and your opponent get the same prompt and the same pile of magazine words. The host sets how long you have to finish both notes.</li>
           <li><strong>Build a ransom note.</strong> Tap words onto the note, then drag them around. You can overlap pieces. Drag a word onto Remove to take it off. Up to 15 words. If time runs out, whatever is on the note gets used.</li>
-          <li><strong>Vote.</strong> The TV reads the prompt, then Note A, then Note B. After that, both notes stay up for 30 seconds. Everyone who did not write them votes. More votes means more points. Later rounds are worth more. Default is 3 rounds.</li>
+          <li><strong>Vote.</strong> The TV reads the prompt, then Note A, then Note B. After that, both notes stay up for 30 seconds. Everyone who did not write them votes. More votes means more points. After you vote, heart any notes you liked — each heart is 5 extra points. Later rounds are worth more. Default is 3 rounds.</li>
         </ol>
         <ul class="howto-tips">
           <li><strong>Play from this device</strong> is a fallback if you cannot put a host screen on a TV. It works, but the shared view will be cramped.</li>
@@ -3153,8 +3176,17 @@
           </div>
         ` : ''}
         ${renderHowToPromoButton()}
+        <label class="option-row ransom-write-option">
+          <span>Time per turn</span>
+          <select class="ransom-write-sec" ${state.busy ? 'disabled' : ''}>
+            ${RANSOM_WRITE_SEC_CHOICES.map((n) => `
+              <option value="${n}" ${n === ransomWriteSecFromRoom() ? 'selected' : ''}>${ransomWriteSecLabel(n)}</option>
+            `).join('')}
+          </select>
+        </label>
+        <p class="lede option-note">Each player writes two notes in this time.</p>
         <button class="btn-start" data-action="start" type="button" ${room.players.length >= 3 && !state.busy ? '' : 'disabled'}>
-          ${room.players.length >= 3 ? 'Start Game' : 'Need 3 players'}
+          ${state.busy ? 'Starting…' : room.players.length >= 3 ? 'Start Game' : 'Need 3 players'}
         </button>
         ${room.testMode && room.players.length >= 3 ? '' : ''}
         <button class="btn-ghost" data-action="leave" type="button">${state.streamHost || room.streamHost ? 'Leave stream' : 'Close room'}</button>
@@ -3196,6 +3228,26 @@
   function ransomRevealHeading(id) {
     const player = ransomPlayerById(id);
     return `<span class="ransom-reveal-name">${ransomPortrait(player, 'is-small')}${escapeHtml(player?.name || 'Player')}</span>`;
+  }
+
+  const RANSOM_WRITE_SEC_CHOICES = [60, 90, 120, 180, 240, 300];
+
+  function ransomWriteSecFromRoom() {
+    const n = Number(state.room?.writeSec);
+    return RANSOM_WRITE_SEC_CHOICES.includes(n) ? n : 180;
+  }
+
+  function ransomWriteSecLabel(seconds) {
+    if (seconds % 60 === 0) {
+      const mins = seconds / 60;
+      return `${mins} min`;
+    }
+    return `${seconds}s`;
+  }
+
+  function ransomNoteNumber(room, current) {
+    const idx = (room?.myMatchups || []).findIndex((match) => match.id === current?.id);
+    return idx >= 0 ? idx + 1 : 1;
   }
 
   function ransomSecondsLeft() {
@@ -3284,7 +3336,31 @@
       <div class="ransom-vote-tally" data-side="${side}">
         <div class="ransom-vote-stamps">${stamps}</div>
         <p class="lede ransom-vote-count">${ransomVoteLabel(shown)}</p>
+        ${ransomRevealSettled(match) ? `<p class="lede ransom-heart-count">${ransomHeartLabel(side === 'b' ? match?.result?.bHearts : match?.result?.aHearts)}</p>` : ''}
       </div>
+    `;
+  }
+
+  function ransomHeartLabel(count) {
+    const n = Number(count) || 0;
+    return `${n} heart${n === 1 ? '' : 's'}`;
+  }
+
+  function ransomHeartButton(match, authorId) {
+    if (!match?.canHeart && !match?.heartsDone) return '';
+    if (!match?.yourVote && !match?.heartsDone) return '';
+    const on = (match.yourHearts || []).includes(authorId);
+    if (match.heartsDone) {
+      return on ? `<p class="ransom-heart-btn is-on" aria-hidden="true">♥ Hearted</p>` : '';
+    }
+    return `
+      <button
+        class="ransom-heart-btn ${on ? 'is-on' : ''}"
+        data-action="ransom-heart"
+        data-author-id="${escapeAttr(authorId || '')}"
+        type="button"
+        ${state.busy ? 'disabled' : ''}
+      >${on ? '♥ Hearted' : '♡ Heart · 5 pts'}</button>
     `;
   }
 
@@ -3361,6 +3437,7 @@
     ransomShowToken += 1;
     state.ransomHostPage = '';
     state.ransomHostMatchId = '';
+    state.ransomIntroStarted = false;
     if (typeof window.stopSpeech === 'function') window.stopSpeech();
   }
 
@@ -3422,9 +3499,34 @@
     await openRansomVoteWindow();
   }
 
+  async function runRansomHostIntro(text) {
+    const token = ++ransomShowToken;
+    state.ransomHostPage = 'intro';
+    state.ransomIntroStarted = true;
+    render();
+    if (typeof window.prefetchSpeech === 'function') {
+      window.prefetchSpeech(text, { direction: 'dramatic game show host, clear and punchy' }).catch(() => {});
+    }
+    if (!(await pauseBeforeRansomRead(token))) return;
+    await speakRansomLine(text, 'dramatic game show host, clear and punchy', token);
+    if (token !== ransomShowToken) return;
+    await ransomNext();
+  }
+
   function syncRansomHostShow(room, prevPhase) {
+    if (ransomHostTv() && room?.phase === 'intro') {
+      if (!room.introReady || !room.introText) {
+        state.ransomHostPage = 'intro';
+        return;
+      }
+      if (state.ransomIntroStarted) return;
+      runRansomHostIntro(room.introText).catch(() => {
+        if (state.room?.phase === 'intro') ransomNext();
+      });
+      return;
+    }
     if (!ransomHostTv() || room?.phase !== 'voting' || !room.voteMatch?.id) {
-      if (state.ransomHostPage || state.ransomHostMatchId) stopRansomHostShow();
+      if (state.ransomHostPage || state.ransomHostMatchId || state.ransomIntroStarted) stopRansomHostShow();
       return;
     }
     if (state.ransomHostMatchId === room.voteMatch.id && state.ransomHostPage) return;
@@ -3475,6 +3577,18 @@
   function renderRansomHostGame() {
     const room = state.room;
     const phase = room.phase;
+    if (phase === 'intro') {
+      return `
+        <header class="brand compact">
+          <p class="kicker">How to play</p>
+          <h1>RANSOM</h1>
+        </header>
+        <section class="ransom-read-stage">
+          <p class="ransom-intro-copy">${escapeHtml(room.introReady ? room.introText : 'Getting the rules ready…')}</p>
+          <button class="btn-ghost" data-action="ransom-next" type="button">Skip intro</button>
+        </section>
+      `;
+    }
     if (phase === 'writing') {
       return `
         <header class="brand compact">
@@ -3554,6 +3668,18 @@
   function renderRansomPlayerGame() {
     const room = state.room;
     const phase = room.phase;
+    if (phase === 'intro') {
+      return `
+        <header class="brand compact">
+          <p class="kicker">How to play</p>
+          <h1>Listen up</h1>
+        </header>
+        <section class="panel">
+          <p class="lede">${escapeHtml(room.introReady ? room.introText : 'The TV is about to explain the round.')}</p>
+          ${state.role === 'host' && room.introReady ? `<button class="btn-start" data-action="ransom-next" type="button">Start writing</button>` : ''}
+        </section>
+      `;
+    }
     if (phase === 'writing') {
       const current = room.currentWrite;
       if (!current || current.submitted && (room.myMatchups || []).every((match) => match.submitted)) {
@@ -3575,6 +3701,7 @@
             <h1>First note locked</h1>
           </header>
           <section class="panel">
+            <p class="ransom-note-frac">2/2</p>
             <p class="lede">Your second prompt is next.</p>
           </section>
         `;
@@ -3594,7 +3721,8 @@
         <section class="ransom-play">
           <div class="ransom-play-top">
             <div class="ransom-play-meta">
-              <p class="kicker">Round ${room.round} · note ${(room.myMatchups || []).findIndex((match) => match.id === current.id) + 1} of 2</p>
+              <p class="kicker">Round ${room.round}</p>
+              <p class="ransom-note-frac">${ransomNoteNumber(room, current)}/2</p>
               ${ransomTimerHtml()}
             </div>
             <div class="ransom-prompt-dock">
@@ -3632,6 +3760,7 @@
       const match = room.voteMatch;
       const [leftId, rightId] = match?.playerIds || [];
       const canVote = Boolean(match?.canVote);
+      const canHeart = Boolean(match?.canHeart);
       return `
         <header class="brand compact">
           <p class="kicker">${phase === 'voting' ? 'Vote' : 'Results'}</p>
@@ -3643,15 +3772,18 @@
             <div class="ransom-vote-card ${match?.yourVote === leftId ? 'is-on' : ''} ${canVote ? 'is-votable' : ''} ${phase === 'reveal' ? ransomRevealCardClass(match, 'a') : ''}" ${canVote ? `data-action="ransom-vote" data-choice="${escapeAttr(leftId || '')}" role="button" tabindex="0"` : ''}>
               <h2>${phase === 'reveal' ? ransomRevealHeading(leftId) : 'Note A'}</h2>
               ${renderRansomNote(match?.notes?.[leftId]?.pieces)}
+              ${phase === 'voting' ? ransomHeartButton(match, leftId) : ''}
               ${phase === 'reveal' ? ransomRevealVoteHtml(match, 'a') : ''}
             </div>
             <div class="ransom-vote-card ${match?.yourVote === rightId ? 'is-on' : ''} ${canVote ? 'is-votable' : ''} ${phase === 'reveal' ? ransomRevealCardClass(match, 'b') : ''}" ${canVote ? `data-action="ransom-vote" data-choice="${escapeAttr(rightId || '')}" role="button" tabindex="0"` : ''}>
               <h2>${phase === 'reveal' ? ransomRevealHeading(rightId) : 'Note B'}</h2>
               ${renderRansomNote(match?.notes?.[rightId]?.pieces)}
+              ${phase === 'voting' ? ransomHeartButton(match, rightId) : ''}
               ${phase === 'reveal' ? ransomRevealVoteHtml(match, 'b') : ''}
             </div>
           </div>
-          <p class="lede">${phase === 'reveal' ? ransomRevealFooter(match) : phase === 'voting' && !room.voteOpen ? 'The TV is reading the notes.' : canVote ? 'Tap the note you like better.' : match?.yourVote ? 'Vote locked. Look at the TV.' : 'You wrote one of these. No voting.'}</p>
+          <p class="lede">${phase === 'reveal' ? ransomRevealFooter(match) : phase === 'voting' && !room.voteOpen ? 'The TV is reading the notes.' : canVote ? 'Tap the note you like better.' : canHeart ? 'Vote locked. Heart any notes you liked — each heart is 5 points.' : match?.yourVote ? 'Hearts locked. Look at the TV.' : 'You wrote one of these. No voting.'}</p>
+          ${canHeart ? `<button class="btn-host" data-action="ransom-hearts-done" type="button" ${state.busy ? 'disabled' : ''}>Done with hearts</button>` : ''}
         </section>
       `;
     }
@@ -3740,6 +3872,46 @@
         code: state.room.code,
         token: state.token,
         choiceId,
+      });
+      applyRoom(data.room);
+    } catch (e) {
+      setToast(e.message);
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  async function heartRansomNote(authorId) {
+    if (!authorId || !state.room?.code) return;
+    state.busy = true;
+    render();
+    try {
+      const data = await api('POST', {
+        action: 'heartNote',
+        code: state.room.code,
+        token: state.token,
+        authorId,
+      });
+      applyRoom(data.room);
+    } catch (e) {
+      setToast(e.message);
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  async function finishRansomHearts() {
+    if (!state.room?.code) return;
+    state.busy = true;
+    render();
+    try {
+      const data = await api('POST', {
+        action: 'heartNote',
+        code: state.room.code,
+        token: state.token,
+        done: true,
       });
       applyRoom(data.room);
     } catch (e) {
@@ -5187,6 +5359,8 @@
       if (action === 'ransom-add') addRansomWord(actionBtn.getAttribute('data-word'));
       if (action === 'ransom-submit') submitRansomNote();
       if (action === 'ransom-vote') voteRansomNote(actionBtn.getAttribute('data-choice'));
+      if (action === 'ransom-heart') heartRansomNote(actionBtn.getAttribute('data-author-id'));
+      if (action === 'ransom-hearts-done') finishRansomHearts();
       if (action === 'ransom-next') ransomNext();
       if (action === 'stream-tv-host') streamTvHost();
       if (action === 'moo') mooAt();
@@ -5361,6 +5535,9 @@
       }
       if (event.target?.classList?.contains('answer-timer-sec')) {
         saveGameOptions();
+      }
+      if (event.target?.classList?.contains('ransom-write-sec')) {
+        saveRansomWriteSec();
       }
     });
 

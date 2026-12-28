@@ -35,9 +35,12 @@ import {
 } from './herdScore.mjs';
 import {
   RANSOM_MIN_PLAYERS,
+  RANSOM_WRITE_SEC_DEFAULT,
   advancePhase,
   allNotesIn,
   allVotesIn,
+  allHeartsDone,
+  clampRansomWriteSec,
   matchupVoters,
   normalizeNote,
   noteIsSubmitted,
@@ -46,10 +49,14 @@ import {
   randomRansomLook,
   ransomLookFromBody,
   ransomLookFromRow,
+  ransomWriteSec,
+  setRansomIntroText,
+  startRansomIntro,
   startRansomRound,
   tickBots as tickRansomBots,
   tickDeadlines as tickRansomDeadlines,
 } from './ransomGame.mjs';
+import { fallbackRansomIntro, generateRansomIntro } from './ransomIntro.mjs';
 
 const TARGET_SCORE_MIN = 3;
 const TARGET_SCORE_MAX = 20;
@@ -239,6 +246,12 @@ function parseAnswerTimerOption(body, prevOpts = {}) {
 }
 
 function mergeLobbyOptions(prevOpts, body, room) {
+  if (room?.game_id === 'ransom') {
+    return {
+      ...(prevOpts || {}),
+      writeSec: clampRansomWriteSec(body.writeSec ?? prevOpts?.writeSec ?? RANSOM_WRITE_SEC_DEFAULT),
+    };
+  }
   return {
     targetScore: clampTargetScore(body.targetScore ?? prevOpts?.targetScore ?? roomTargetScore(room)),
     answerTimerSec: parseAnswerTimerOption(body, prevOpts),
@@ -1492,7 +1505,9 @@ async function handleCreate(req, res, sql) {
   const targetScore = clampTargetScore(body.targetScore);
   await saveRoomState(sql, code, 'lobby', {
     hostPlays,
-    options: { targetScore, answerTimerSec: 0 },
+    options: gameId === 'ransom'
+      ? { writeSec: RANSOM_WRITE_SEC_DEFAULT }
+      : { targetScore, answerTimerSec: 0 },
   });
 
   const room = await loadRoom(sql, code);
@@ -1576,6 +1591,23 @@ async function applyRansomDelta(sql, players, delta) {
   }
 }
 
+async function fillRansomIntro(sql, code, game) {
+  if (!game || game.phase !== 'intro' || game.introReady) return game;
+  const introText = await generateRansomIntro({ writeSec: ransomWriteSec(game) });
+  const latestRoom = await loadRoom(sql, code);
+  const latest = parseState(latestRoom);
+  if (!latest || latest.phase !== 'intro' || latest.introReady) return latest;
+  const next = setRansomIntroText(latest, introText || fallbackRansomIntro(ransomWriteSec(latest)));
+  await saveRoomState(sql, code, 'intro', next);
+  return next;
+}
+
+async function beginRansomIntro(sql, code, prev) {
+  await saveRoomState(sql, code, 'intro', startRansomIntro(prev, ''));
+  const room = await loadRoom(sql, code);
+  await fillRansomIntro(sql, code, parseState(room));
+}
+
 async function tickRansomRoom(sql, room, players) {
   let current = room;
   let game = parseState(current);
@@ -1585,12 +1617,12 @@ async function tickRansomRoom(sql, room, players) {
         ? current.created_at.getTime()
         : Date.parse(current.created_at);
       if (!Number.isFinite(created) || Date.now() >= created + 1800) {
-        if (await claimStatus(sql, current.code, 'lobby', 'writing')) {
+        if (await claimStatus(sql, current.code, 'lobby', 'intro')) {
           const hostPlayerId = await hostPlayerIdFor(sql, current);
-          await saveRoomState(sql, current.code, 'writing', startRansomRound(players, {
+          await beginRansomIntro(sql, current.code, {
             ...game,
             tvRead: !hostPlayerId,
-          }));
+          });
         }
       }
       return loadRoom(sql, current.code);
@@ -1618,7 +1650,7 @@ async function tickRansomRoom(sql, room, players) {
     await saveRoomState(sql, current.code, advanced.phase, advanced);
     current = await loadRoom(sql, current.code);
     game = parseState(current);
-  } else if (game.phase === 'voting' && allVotesIn(game, ids)) {
+  } else if (game.phase === 'voting' && allVotesIn(game, ids) && allHeartsDone(game, ids)) {
     const advanced = advancePhase(game, players);
     await applyRansomDelta(sql, players, advanced.pendingDelta);
     advanced.pendingDelta = null;
@@ -1702,6 +1734,46 @@ async function handleVoteNote(req, res, sql) {
     return json(res, 400, { error: 'Pick one of the notes' });
   }
   match.votes = { ...(match.votes || {}), [gate.ident.player.id]: choice };
+  match.hearts = { ...(match.hearts || {}) };
+  match.heartsDone = { ...(match.heartsDone || {}) };
+  await saveRoomState(sql, gate.code, 'voting', game);
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleHeartNote(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.room.game_id !== 'ransom') return json(res, 400, { error: 'That is not a Ransom room' });
+  if (!gate.ident.player) return json(res, 403, { error: 'Only players can heart a note' });
+  const game = parseState(gate.room);
+  if (!game || game.phase !== 'voting') return json(res, 409, { error: 'Not voting right now' });
+  if (!game.voteOpen) return json(res, 409, { error: 'Wait for the TV to finish reading' });
+  const match = game.matchups?.[game.voteIndex];
+  const players = await loadPlayers(sql, gate.code);
+  const seated = players.map((p) => p.id).filter((id) => (game.assignments?.[id] || []).length);
+  const voterId = gate.ident.player.id;
+  if (!match || !matchupVoters(match, seated).includes(voterId)) {
+    return json(res, 403, { error: 'You sat this matchup out' });
+  }
+  if (!match.votes?.[voterId]) return json(res, 409, { error: 'Vote first, then heart the notes you liked' });
+  if (match.heartsDone?.[voterId]) return json(res, 409, { error: 'Hearts are locked' });
+
+  match.hearts = { ...(match.hearts || {}) };
+  match.heartsDone = { ...(match.heartsDone || {}) };
+  if (body.done === true || body.done === 'true' || body.done === 1) {
+    match.heartsDone[voterId] = true;
+  } else {
+    const authorId = String(body.authorId || '');
+    if (!(match.playerIds || []).includes(authorId)) {
+      return json(res, 400, { error: 'Pick a note to heart' });
+    }
+    const current = Array.isArray(match.hearts[voterId]) ? [...match.hearts[voterId]] : [];
+    match.hearts[voterId] = current.includes(authorId)
+      ? current.filter((id) => id !== authorId)
+      : [...current, authorId];
+  }
   await saveRoomState(sql, gate.code, 'voting', game);
   const room = await loadRoom(sql, gate.code);
   return json(res, 200, await snapshot(sql, room, gate.token, 0));
@@ -1824,7 +1896,9 @@ async function handleCreateTest(req, res, sql) {
   const targetScore = clampTargetScore(body.targetScore);
   await saveRoomState(sql, code, 'lobby', {
     hostPlays: game.id === 'ransom' ? playAsHost : true,
-    options: { targetScore, answerTimerSec: 0 },
+    options: game.id === 'ransom'
+      ? { writeSec: RANSOM_WRITE_SEC_DEFAULT }
+      : { targetScore, answerTimerSec: 0 },
     testMode: true,
     botHost: tvHost || !playAsHost,
   });
@@ -2093,14 +2167,14 @@ async function handleStart(req, res, sql) {
     if (players.length < RANSOM_MIN_PLAYERS) {
       return json(res, 400, { error: 'Need at least 3 players to start' });
     }
-    if (!(await claimStatus(sql, gate.code, 'lobby', 'writing'))) {
+    if (!(await claimStatus(sql, gate.code, 'lobby', 'intro'))) {
       return json(res, 409, { error: 'Already started' });
     }
     const prev = parseState(gate.room) || {};
-    await saveRoomState(sql, gate.code, 'writing', startRansomRound(players, {
+    await beginRansomIntro(sql, gate.code, {
       ...prev,
       tvRead: !gate.ident.player,
-    }));
+    });
     const started = await loadRoom(sql, gate.code);
     return json(res, 200, await snapshot(sql, started, gate.token, 0));
   }
@@ -2231,6 +2305,7 @@ async function resetToLobby(sql, code) {
       testMode: Boolean(prevGame?.testMode),
       botHost: Boolean(prevGame?.botHost),
       tvRead: Boolean(prevGame?.tvRead),
+      options: { writeSec: ransomWriteSec(prevGame) },
     });
     return;
   }
@@ -2980,6 +3055,7 @@ export default async function gamesHandler(req, res) {
       if (action === 'submitNote') return await handleSubmitNote(req, res, sql);
       if (action === 'saveNote') return await handleSaveNote(req, res, sql);
       if (action === 'voteNote') return await handleVoteNote(req, res, sql);
+      if (action === 'heartNote') return await handleHeartNote(req, res, sql);
       if (action === 'ransomNext') return await handleRansomNext(req, res, sql);
       if (action === 'ransomVoteOpen') return await handleRansomVoteOpen(req, res, sql);
       return json(res, 400, { error: 'Unknown action' });

@@ -35,28 +35,27 @@
     "mortgage", "timeshare", "clown", "mime", "vampire", "werewolf", "zombie",
     "alien", "robot", "cowboy", "pirate", "ninja", "knight", "princess", "dragon",
     "unicorn", "troll", "ogre", "fairy", "mermaid", "yeti", "bigfoot", "dentist",
-    "plumber", "coach", "loans", "station", "pocket", "quest", "NPC", "loot", "glitch",
+    "plumber", "coach", "loans", "station", "pocket", "quest", "sidekick", "loot", "glitch",
     "hot pocket"
   ],
   "verbs": [
-    "yeet", "smooch", "devour", "haunt", "audit", "summon", "lick", "forbid",
-    "worship", "cancel", "ghost", "simp", "bonk", "eat", "drink", "kiss", "hug",
+    "toss", "smooch", "devour", "haunt", "audit", "summon", "lick", "forbid",
+    "worship", "cancel", "ghost", "flirt", "bonk", "eat", "drink", "kiss", "hug",
     "slap", "steal", "borrow", "invest", "sue", "marry", "bless", "curse",
     "banish", "honk", "nibble", "sniff", "crave", "scream", "whisper",
     "betray", "forgive", "unfollow", "subscribe", "unsubscribe", "microwave",
     "photocopy", "baptize", "evict", "foreclose", "manifest", "gaslight",
-    "gatekeep", "girlboss", "rot", "bloom", "explode", "implode", "vibrate"
+    "gatekeep", "hustle", "rot", "bloom", "explode", "implode", "vibrate"
   ],
   "funny": [
-    "based", "cringe", "sus", "rizz", "gyatt", "skibidi", "sigma", "Ohio",
-    "Florida", "delulu", "ick", "situationship", "beige flag", "sheesh",
-    "bussin", "mid", "ratio", "cope", "seethe", "mald", "grass", "issue",
-    "girl", "dinner", "boy", "math", "Roman", "Empire", "quiet", "luxury",
-    "looksmaxxing", "mewing", "aura", "yap", "brainrot", "lore", "canon",
-    "armor", "plot", "vibe"
+    "cringe", "sus", "rizz", "sigma", "Ohio", "Florida", "delulu", "ick",
+    "mid", "vibe", "lore", "yap", "aura", "canon", "plot", "armor",
+    "oops", "yikes", "chaos", "drama", "gossip", "scandal", "rumor", "alibi",
+    "glitter", "karaoke", "hangover", "tantrum", "mischief", "mayhem", "panic", "nonsense",
+    "revenge", "doom", "glory", "snack", "leftover", "disco", "confetti", "whoops"
   ],
   "nsfw": [
-    "horny", "nudes", "onlyfans", "hookup", "booty", "thicc", "daddy", "mommy",
+    "horny", "nudes", "onlyfans", "hookup", "booty", "thick", "daddy", "mommy",
     "kink", "spank", "moan", "orgy", "condom", "vibrator", "boner", "tits",
     "ass", "dick", "pussy", "cum", "sex", "nude", "slut", "thirsty"
   ],

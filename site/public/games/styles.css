@@ -2376,6 +2376,27 @@ body.theme-ransom .join-hint {
   flex-wrap: wrap;
 }
 
+.ransom-note-frac {
+  margin: 0;
+  font-family: "Lilita One", Impact, sans-serif;
+  font-size: clamp(28px, 6vw, 42px);
+  line-height: 1;
+  color: #1d1a16;
+}
+
+.ransom-write-option {
+  margin: 8px 0 0;
+}
+
+.ransom-intro-copy {
+  margin: 24px 0 8px;
+  max-width: 22ch;
+  font-family: "Lilita One", Impact, sans-serif;
+  font-size: clamp(28px, 5.4vw, 52px);
+  line-height: 1.12;
+  text-align: center;
+}
+
 .ransom-play-meta .ransom-timer {
   margin: 0;
 }
@@ -2590,6 +2611,34 @@ body.theme-ransom .join-hint {
   height: auto;
 }
 
+.ransom-heart-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 3px solid #1b1410;
+  border-radius: 14px;
+  background: #fffdf6;
+  color: #8d1212;
+  font-family: "Lilita One", Impact, sans-serif;
+  font-size: 18px;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+}
+
+.ransom-heart-btn.is-on {
+  background: #c81e1e;
+  color: #fffdf6;
+}
+
+.ransom-heart-count {
+  margin: 4px 0 0;
+  color: #8d1212;
+  font-weight: 800;
+}
+
 .ransom-timer {
   margin: 0 0 8px;
   font-family: "Lilita One", Impact, sans-serif;
@@ -2644,6 +2693,10 @@ body.theme-ransom .brand.compact .prompt {
   body.has-ransom-writing .ransom-play-top .kicker {
     margin: 0;
     font-size: 13px;
+  }
+
+  body.has-ransom-writing .ransom-note-frac {
+    font-size: 28px;
   }
 
   body.has-ransom-writing .ransom-play-top .ransom-prompt-dock {

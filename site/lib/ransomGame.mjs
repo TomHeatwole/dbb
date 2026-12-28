@@ -10,8 +10,13 @@ export const RANSOM_ROUNDS = 3;
 export const RANSOM_WORD_COUNT = 100;
 export const RANSOM_MAX_PIECES = 15;
 export const RANSOM_WRITE_MS = 180_000;
+export const RANSOM_WRITE_SEC_DEFAULT = 180;
+export const RANSOM_WRITE_SEC_MIN = 60;
+export const RANSOM_WRITE_SEC_MAX = 300;
+export const RANSOM_INTRO_MS = 40_000;
 export const RANSOM_READ_MS = 90_000;
 export const RANSOM_VOTE_MS = 30_000;
+export const RANSOM_HEART_POINTS = 5;
 export const RANSOM_REVEAL_MS = 11_000;
 export const RANSOM_SCOREBOARD_MS = 7_000;
 export const RANSOM_MASK_COUNT = 6;
@@ -99,6 +104,60 @@ export function pairPlayers(playerIds) {
   return ids.map((id, index) => [id, ids[(index + 1) % ids.length]]);
 }
 
+export function clampRansomWriteSec(value) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return RANSOM_WRITE_SEC_DEFAULT;
+  return Math.min(RANSOM_WRITE_SEC_MAX, Math.max(RANSOM_WRITE_SEC_MIN, n));
+}
+
+export function ransomWriteSec(game) {
+  return clampRansomWriteSec(game?.options?.writeSec ?? game?.writeSec ?? RANSOM_WRITE_SEC_DEFAULT);
+}
+
+export function ransomWriteMs(game) {
+  return ransomWriteSec(game) * 1000;
+}
+
+function fallbackIntroForGame(game) {
+  const seconds = ransomWriteSec(game);
+  const clock = seconds % 60 === 0
+    ? `${seconds / 60} minute${seconds === 60 ? '' : 's'}`
+    : `${seconds} seconds`;
+  return `You get two ransom notes this round, and both have to be finished in ${clock}. Build each note from the magazine words, then the TV will read them before everyone votes.`;
+}
+
+export function startRansomIntro(prev = {}, introText = '') {
+  const text = String(introText || '').trim();
+  return {
+    ...prev,
+    phase: 'intro',
+    introText: text,
+    introReady: Boolean(text),
+    round: 0,
+    phaseStartedAt: new Date().toISOString(),
+    phaseMs: RANSOM_INTRO_MS,
+    voteOpen: false,
+    winnerId: null,
+    tvRead: Boolean(prev.tvRead),
+  };
+}
+
+export function setRansomIntroText(game, introText) {
+  if (!game || game.phase !== 'intro') return game;
+  const text = String(introText || '').trim();
+  if (!text) return game;
+  return {
+    ...game,
+    introText: text,
+    introReady: true,
+  };
+}
+
+export function finishRansomIntro(game, players) {
+  if (!game || game.phase !== 'intro') return game;
+  return startRansomRound(players, game);
+}
+
 export function startRansomRound(players, prev = {}) {
   const ids = players.map((p) => p.id);
   const used = new Set(prev.usedPrompts || []);
@@ -115,6 +174,8 @@ export function startRansomRound(players, prev = {}) {
       playerIds,
       notes: {},
       votes: {},
+      hearts: {},
+      heartsDone: {},
     };
   });
   const assignments = {};
@@ -135,7 +196,7 @@ export function startRansomRound(players, prev = {}) {
     voteIndex: 0,
     voteOpen: false,
     phaseStartedAt: new Date().toISOString(),
-    phaseMs: RANSOM_WRITE_MS,
+    phaseMs: ransomWriteMs(prev),
     history: prev.history || [],
     winnerId: null,
     tvRead: Boolean(prev.tvRead),
@@ -260,13 +321,37 @@ export function allVotesIn(game, playerIds) {
   return voters.every((id) => match.votes?.[id]);
 }
 
+export function allHeartsDone(game, playerIds) {
+  const match = game.matchups?.[game.voteIndex];
+  if (!match) return true;
+  const voters = matchupVoters(match, seatedRansomIds(game, playerIds));
+  return voters.every((id) => match.heartsDone?.[id]);
+}
+
+export function heartCounts(match) {
+  const [a, b] = match?.playerIds || [];
+  let aHearts = 0;
+  let bHearts = 0;
+  Object.values(match?.hearts || {}).forEach((ids) => {
+    (Array.isArray(ids) ? ids : []).forEach((id) => {
+      if (id === a) aHearts += 1;
+      if (id === b) bHearts += 1;
+    });
+  });
+  return { aHearts, bHearts };
+}
+
 export function scoreMatchup(match, round) {
   const [a, b] = match.playerIds || [];
   const votes = Object.values(match.votes || {});
   const aVotes = votes.filter((id) => id === a).length;
   const bVotes = votes.filter((id) => id === b).length;
+  const { aHearts, bHearts } = heartCounts(match);
   const value = roundValue(round);
-  const delta = { [a]: aVotes * value, [b]: bVotes * value };
+  const delta = {
+    [a]: aVotes * value + aHearts * RANSOM_HEART_POINTS,
+    [b]: bVotes * value + bHearts * RANSOM_HEART_POINTS,
+  };
   let winnerId = null;
   if (aVotes > bVotes) {
     winnerId = a;
@@ -278,7 +363,7 @@ export function scoreMatchup(match, round) {
     delta[a] += Math.round(value / 2);
     delta[b] += Math.round(value / 2);
   }
-  return { aVotes, bVotes, winnerId, delta, value };
+  return { aVotes, bVotes, aHearts, bHearts, winnerId, delta, value };
 }
 
 export function applyScoreDelta(players, delta) {
@@ -299,6 +384,18 @@ export function publicRansomView(game, ident, players) {
     return {
       totalRounds: RANSOM_ROUNDS,
       promptCount: PROMPTS.length,
+      writeSec: ransomWriteSec(game),
+    };
+  }
+  if (game.phase === 'intro') {
+    return {
+      totalRounds: game.totalRounds || RANSOM_ROUNDS,
+      promptCount: PROMPTS.length,
+      writeSec: ransomWriteSec(game),
+      introText: String(game.introText || '').trim(),
+      introReady: Boolean(game.introReady && game.introText),
+      phaseStartedAt: game.phaseStartedAt || null,
+      phaseMs: game.phaseMs || RANSOM_INTRO_MS,
     };
   }
   const youId = ident?.you?.id || null;
@@ -347,6 +444,7 @@ export function publicRansomView(game, ident, players) {
           (voteMatch.playerIds || []).map((id) => [id, publicNote(voteMatch.notes?.[id])]),
         ),
         votes: reveal ? voteMatch.votes || {} : undefined,
+        hearts: reveal ? voteMatch.hearts || {} : undefined,
         result: reveal ? voteMatch.result || scoreMatchup(voteMatch, game.round) : undefined,
         canVote: Boolean(
           game.phase === 'voting'
@@ -355,7 +453,16 @@ export function publicRansomView(game, ident, players) {
           && matchupVoters(voteMatch, seatedRansomIds(game, playerIds)).includes(youId)
           && !voteMatch.votes?.[youId],
         ),
+        canHeart: Boolean(
+          game.phase === 'voting'
+          && game.voteOpen
+          && youId
+          && voteMatch.votes?.[youId]
+          && !voteMatch.heartsDone?.[youId],
+        ),
         yourVote: youId ? voteMatch.votes?.[youId] || null : null,
+        yourHearts: youId ? (voteMatch.hearts?.[youId] || []) : [],
+        heartsDone: Boolean(youId && voteMatch.heartsDone?.[youId]),
         voteCount: game.phase === 'voting' || reveal
           ? matchupVoters(voteMatch, seatedRansomIds(game, playerIds)).filter((id) => voteMatch.votes?.[id]).length
           : 0,
@@ -380,6 +487,13 @@ export function tickDeadlines(game, players, now = Date.now()) {
   if (!game || game.phase === 'lobby' || game.phase === 'finished') return game;
   const started = Date.parse(game.phaseStartedAt || '');
   if (!Number.isFinite(started)) return game;
+  if (game.phase === 'intro') {
+    if (!game.introReady && now >= started + 8_000) {
+      return setRansomIntroText(game, fallbackIntroForGame(game));
+    }
+    if (now < started + Number(game.phaseMs || RANSOM_INTRO_MS)) return game;
+    return finishRansomIntro(game, players);
+  }
   if (game.phase === 'voting' && !game.voteOpen) {
     if (now < started + Number(game.phaseMs || RANSOM_READ_MS)) return game;
     return openRansomVote(game, now);
@@ -391,7 +505,17 @@ export function tickDeadlines(game, players, now = Date.now()) {
 
 export function advancePhase(game, players, { timedOut } = {}) {
   const playerIds = players.map((p) => p.id);
-  const next = { ...game, matchups: (game.matchups || []).map((match) => ({ ...match, notes: { ...match.notes }, votes: { ...match.votes } })) };
+  const next = { ...game, matchups: (game.matchups || []).map((match) => ({
+    ...match,
+    notes: { ...match.notes },
+    votes: { ...match.votes },
+    hearts: { ...(match.hearts || {}) },
+    heartsDone: { ...(match.heartsDone || {}) },
+  })) };
+
+  if (next.phase === 'intro') {
+    return finishRansomIntro(next, players);
+  }
 
   if (next.phase === 'writing') {
     if (timedOut) {
@@ -423,7 +547,7 @@ export function advancePhase(game, players, { timedOut } = {}) {
         }
       });
     }
-    if (!allVotesIn(next, playerIds) && !timedOut) return game;
+    if ((!allVotesIn(next, playerIds) || !allHeartsDone(next, playerIds)) && !timedOut) return game;
     match.result = scoreMatchup(match, next.round);
     next.phase = 'reveal';
     next.phaseStartedAt = new Date().toISOString();
@@ -469,6 +593,8 @@ export function tickBots(game, players, now = Date.now()) {
       ...match,
       notes: { ...match.notes },
       votes: { ...match.votes },
+      hearts: { ...(match.hearts || {}) },
+      heartsDone: { ...(match.heartsDone || {}) },
     })),
   };
   const bots = players.filter((p) => p.is_bot || p.isBot);
@@ -489,6 +615,11 @@ export function tickBots(game, players, now = Date.now()) {
         const bot = bots.find((p) => p.id === id);
         if (bot && !match.votes[id]) {
           match.votes[id] = match.playerIds[crypto.randomInt(0, match.playerIds.length)];
+        }
+        if (bot && match.votes[id] && !match.heartsDone?.[id]) {
+          const liked = (match.playerIds || []).filter(() => crypto.randomInt(0, 2) === 1);
+          match.hearts = { ...(match.hearts || {}), [id]: liked };
+          match.heartsDone = { ...(match.heartsDone || {}), [id]: true };
         }
       });
     }
