@@ -3,9 +3,11 @@ import {
   fallbackRansomIntro,
   fallbackRansomScoreboard,
   fallbackRansomVoteHurry,
+  fallbackRansomWriteHurry,
   sanitizeRansomIntro,
   sanitizeRansomScoreboard,
   sanitizeRansomVoteHurry,
+  sanitizeRansomWriteHurry,
 } from './ransomIntro.mjs';
 
 assert.equal(
@@ -28,5 +30,9 @@ assert.ok(fallbackRansomVoteHurry(['Pat']).length > 4);
 assert.match(fallbackRansomVoteHurry(['Pat']), /Pat|Hurry|hard|vote|Come on/i);
 assert.equal(sanitizeRansomVoteHurry('Hurry up now'), 'Hurry up now.');
 assert.equal(sanitizeRansomVoteHurry('Come on, Pat.'), 'Come on, Pat.');
+
+assert.ok(fallbackRansomWriteHurry(['Pat']).length > 4);
+assert.match(fallbackRansomWriteHurry(['Pat']), /Pat|notes|Hurry|thirty|hard/i);
+assert.equal(sanitizeRansomWriteHurry('Hurry up with your notes'), 'Hurry up with your notes.');
 
 console.log('ransomIntro tests passed');

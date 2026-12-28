@@ -81,6 +81,8 @@
     ransomIntroStarted: false,
     ransomScoreboardSpoken: '',
     ransomVoteHurrySpoken: '',
+    ransomWriteHurrySpoken: '',
+    ransomEditMatchupId: '',
     ransomRevealTick: 0,
     ransomTvPulse: '',
     streamHost: false,
@@ -1707,6 +1709,8 @@
     syncRansomHostShow(room, prevPhase);
     syncRansomScoreboardSpeech(room);
     syncRansomVoteHurrySpeech(room);
+    syncRansomWriteHurrySpeech(room);
+    if (room.phase !== 'writing') state.ransomEditMatchupId = '';
     syncRansomTheme();
     syncRansomTvCues(room, prevRoom);
     if (isRansom() && room.phase === 'reveal') startRansomRevealClock();
@@ -3279,6 +3283,36 @@
     return `${seconds}s`;
   }
 
+  function ransomNotesStillOpen(room) {
+    return (Number(room?.submittedCount) || 0) < (Number(room?.neededCount) || 0);
+  }
+
+  function ransomActiveWriteMatchup(room) {
+    if (!room || room.phase !== 'writing' || !ransomNotesStillOpen(room)) return null;
+    if (state.ransomEditMatchupId) {
+      const editing = (room.myMatchups || []).find((match) => match.id === state.ransomEditMatchupId);
+      if (editing) return editing;
+      state.ransomEditMatchupId = '';
+    }
+    const current = room.currentWrite;
+    if (current && !current.submitted) return current;
+    return null;
+  }
+
+  function renderRansomEditButtons(room) {
+    if (!ransomNotesStillOpen(room)) return '';
+    const buttons = (room.myMatchups || []).filter((match) => match.submitted).map((match) => `
+      <button
+        class="btn-ghost"
+        data-action="ransom-edit"
+        data-matchup-id="${escapeAttr(match.id)}"
+        type="button"
+        ${state.busy ? 'disabled' : ''}
+      >Edit note ${ransomNoteNumber(room, match)}</button>
+    `).join('');
+    return buttons ? `<div class="ransom-edit-row">${buttons}</div>` : '';
+  }
+
   function ransomNoteNumber(room, current) {
     const idx = (room?.myMatchups || []).findIndex((match) => match.id === current?.id);
     return idx >= 0 ? idx + 1 : 1;
@@ -3298,15 +3332,15 @@
   }
 
   function ensureRansomDraft() {
-    const current = state.room?.currentWrite;
-    if (!current || current.submitted) {
+    const active = ransomActiveWriteMatchup(state.room);
+    if (!active) {
       state.ransomDraft = null;
       return null;
     }
-    if (!state.ransomDraft || state.ransomDraft.matchupId !== current.id) {
+    if (!state.ransomDraft || state.ransomDraft.matchupId !== active.id) {
       state.ransomDraft = {
-        matchupId: current.id,
-        pieces: Array.isArray(current.note?.pieces) ? current.note.pieces.map((piece) => ({ ...piece })) : [],
+        matchupId: active.id,
+        pieces: Array.isArray(active.note?.pieces) ? active.note.pieces.map((piece) => ({ ...piece })) : [],
       };
       state.ransomSelectedId = '';
     }
@@ -3636,6 +3670,26 @@
     ).catch(() => {});
   }
 
+  function syncRansomWriteHurrySpeech(room) {
+    if (!ransomHostTv() || room?.phase !== 'writing') {
+      if (room?.phase !== 'writing') state.ransomWriteHurrySpoken = '';
+      return;
+    }
+    if (!room.writeHurryReady || !room.writeHurryText) return;
+    const key = `${room.code}:${room.round}:${room.writeHurryText}`;
+    if (state.ransomWriteHurrySpoken === key) return;
+    state.ransomWriteHurrySpoken = key;
+    if (typeof window.prefetchSpeech === 'function') {
+      window.prefetchSpeech(room.writeHurryText, { direction: 'impatient game show host, dry and blunt' }).catch(() => {});
+    }
+    const token = ++ransomShowToken;
+    speakRansomLine(
+      room.writeHurryText,
+      'impatient game show host, dry and blunt',
+      token,
+    ).catch(() => {});
+  }
+
   function renderRansomWinnerTv(winner, room, scorePop) {
     return `
       <header class="brand compact ransom-tv-winner-brand">
@@ -3874,28 +3928,17 @@
       `;
     }
     if (phase === 'writing') {
-      const current = room.currentWrite;
-      if (!current || current.submitted && (room.myMatchups || []).every((match) => match.submitted)) {
+      const active = ransomActiveWriteMatchup(room);
+      if (!active) {
         return `
           <header class="brand compact">
             <p class="kicker">Round ${room.round}</p>
             <h1>Notes are in</h1>
           </header>
           <section class="panel">
-            <p class="lede">Waiting on the rest of the room. Look at the TV.</p>
+            <p class="lede">${ransomNotesStillOpen(room) ? 'Waiting on the rest of the room. You can still reopen a note below.' : 'Waiting on the rest of the room. Look at the TV.'}</p>
             ${ransomTimerHtml()}
-          </section>
-        `;
-      }
-      if (current.submitted) {
-        return `
-          <header class="brand compact">
-            <p class="kicker">Round ${room.round}</p>
-            <h1>First note locked</h1>
-          </header>
-          <section class="panel">
-            <p class="ransom-note-frac">2/2</p>
-            <p class="lede">Your second prompt is next.</p>
+            ${renderRansomEditButtons(room)}
           </section>
         `;
       }
@@ -3905,26 +3948,30 @@
         used[piece.word] = (used[piece.word] || 0) + 1;
       });
       const available = {};
-      (current.words || []).forEach((word) => {
+      (active.words || []).forEach((word) => {
         available[word] = (available[word] || 0) + 1;
       });
       const filter = String(state.ransomFilter || '').toLowerCase();
-      const words = (current.words || []).filter((word) => !filter || word.toLowerCase().includes(filter));
+      const words = (active.words || []).filter((word) => !filter || word.toLowerCase().includes(filter));
       return `
         <section class="ransom-play">
           <div class="ransom-play-top">
             <div class="ransom-play-meta">
               <p class="kicker">Round ${room.round}</p>
-              <p class="ransom-note-frac">${ransomNoteNumber(room, current)}/2</p>
+              <p class="ransom-note-frac">${ransomNoteNumber(room, active)}/2</p>
               ${ransomTimerHtml()}
             </div>
             <div class="ransom-prompt-dock">
-              <h1 class="prompt">${escapeHtml(current.prompt)}</h1>
+              <h1 class="prompt">${escapeHtml(active.prompt)}</h1>
             </div>
+            ${active.submitted ? '<p class="lede">You submitted this note. Save again to lock your changes.</p>' : ''}
             ${renderRansomNote(draft?.pieces || [], { interactive: true })}
             <div class="ransom-play-tools">
               <div class="ransom-remove-zone" data-ransom-remove="1">Remove</div>
-              <button class="btn-host" data-action="ransom-submit" type="button" ${state.busy ? 'disabled' : ''}>Submit note</button>
+              <button class="btn-host" data-action="ransom-submit" type="button" ${state.busy ? 'disabled' : ''}>${active.submitted ? 'Save changes' : 'Submit note'}</button>
+              ${(room.myMatchups || []).filter((match) => match.submitted && match.id !== active.id).length
+                ? `<button class="btn-ghost" data-action="ransom-edit-cancel" type="button" ${state.busy ? 'disabled' : ''}>Done editing</button>`
+                : ''}
             </div>
           </div>
           <div class="ransom-play-bottom">
@@ -4013,6 +4060,7 @@
         note: { pieces: draft.pieces },
       });
       state.ransomDraft = null;
+      state.ransomEditMatchupId = '';
       applyRoom(data.room);
     } catch (e) {
       if (!/not writing/i.test(e.message)) setToast(e.message);
@@ -4033,8 +4081,9 @@
 
   async function saveRansomDraft() {
     const draft = state.ransomDraft;
-    if (!draft || !state.room?.code || state.room.currentWrite?.submitted) return;
-    if (state.room.phase !== 'writing') return;
+    const active = ransomActiveWriteMatchup(state.room);
+    if (!draft || !state.room?.code || !active || draft.matchupId !== active.id) return;
+    if (state.room.phase !== 'writing' || !ransomNotesStillOpen(state.room)) return;
     await api('POST', {
       action: 'saveNote',
       code: state.room.code,
@@ -4046,9 +4095,10 @@
 
   function maybeAutoSubmitRansomNote() {
     if (!isRansom() || state.room?.phase !== 'writing' || state.busy) return;
-    if (!state.room?.you?.id || state.room.currentWrite?.submitted) return;
+    const active = ransomActiveWriteMatchup(state.room);
+    if (!state.room?.you?.id || !active) return;
     if (ransomSecondsLeft() !== 0) return;
-    const writeId = state.room.currentWrite?.id || '';
+    const writeId = active.id || '';
     if (!writeId || state._ransomAutoSubmitId === writeId) return;
     state._ransomAutoSubmitId = writeId;
     submitRansomNote();
@@ -5538,6 +5588,19 @@
       if (action === 'start') startGame();
       if (action === 'ransom-add') addRansomWord(actionBtn.getAttribute('data-word'));
       if (action === 'ransom-submit') submitRansomNote();
+      if (action === 'ransom-edit') {
+        const matchupId = actionBtn.getAttribute('data-matchup-id');
+        if (matchupId) {
+          state.ransomEditMatchupId = matchupId;
+          state.ransomDraft = null;
+          render();
+        }
+      }
+      if (action === 'ransom-edit-cancel') {
+        state.ransomEditMatchupId = '';
+        state.ransomDraft = null;
+        render();
+      }
       if (action === 'ransom-vote') voteRansomNote(actionBtn.getAttribute('data-choice'));
       if (action === 'ransom-heart') heartRansomNote(actionBtn.getAttribute('data-author-id'));
       if (action === 'ransom-next') ransomNext();

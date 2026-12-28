@@ -52,10 +52,13 @@ import {
   setRansomIntroText,
   setRansomScoreboardText,
   setRansomVoteHurry,
+  setRansomWriteHurry,
   ransomCanHeart,
   ransomHeartScoreAdjust,
   ransomVoteHurryDue,
+  ransomWriteHurryDue,
   ransomWaitingVoters,
+  ransomWaitingWriters,
   startRansomIntro,
   startRansomRound,
   tickBots as tickRansomBots,
@@ -65,9 +68,11 @@ import {
   fallbackRansomIntro,
   fallbackRansomScoreboard,
   fallbackRansomVoteHurry,
+  fallbackRansomWriteHurry,
   generateRansomIntro,
   generateRansomScoreboard,
   generateRansomVoteHurry,
+  generateRansomWriteHurry,
   ransomLeaders,
 } from './ransomIntro.mjs';
 
@@ -1623,6 +1628,7 @@ async function beginRansomIntro(sql, code, prev) {
 
 const ransomScoreboardFills = new Set();
 const ransomVoteHurryFills = new Set();
+const ransomWriteHurryFills = new Set();
 
 async function fillRansomVoteHurry(sql, code, game, players) {
   if (!ransomVoteHurryDue(game, players)) return game;
@@ -1652,6 +1658,35 @@ async function fillRansomVoteHurry(sql, code, game, players) {
     return next;
   } finally {
     ransomVoteHurryFills.delete(fillKey);
+  }
+}
+
+async function fillRansomWriteHurry(sql, code, game, players) {
+  if (!ransomWriteHurryDue(game, players)) return game;
+  const roundKey = String(game.round || 0);
+  const fillKey = `${code}:w:${roundKey}`;
+  if (ransomWriteHurryFills.has(fillKey)) return game;
+  ransomWriteHurryFills.add(fillKey);
+  try {
+    const waiting = ransomWaitingWriters(game, players);
+    const hurryText = await generateRansomWriteHurry({ waitingNames: waiting })
+      || fallbackRansomWriteHurry(waiting);
+    const latestRoom = await loadRoom(sql, code);
+    const latest = parseState(latestRoom);
+    if (!latest || latest.phase !== 'writing') return latest;
+    if (latest.writeHurryReady && latest.writeHurryKey === roundKey) return latest;
+    const stillWaiting = ransomWaitingWriters(latest, players);
+    if (!stillWaiting.length || allNotesIn(latest, players.map((player) => player.id))) return latest;
+    if (!ransomWriteHurryDue(latest, players)) return latest;
+    const next = setRansomWriteHurry(
+      latest,
+      hurryText || fallbackRansomWriteHurry(stillWaiting),
+      roundKey,
+    );
+    await saveRoomState(sql, code, 'writing', next);
+    return next;
+  } finally {
+    ransomWriteHurryFills.delete(fillKey);
   }
 }
 
@@ -1758,6 +1793,11 @@ async function tickRansomRoom(sql, room, players) {
     current = await loadRoom(sql, current.code);
     game = parseState(current);
   }
+  if (game && game.phase === 'writing' && ransomWriteHurryDue(game, players)) {
+    await fillRansomWriteHurry(sql, current.code, game, players);
+    current = await loadRoom(sql, current.code);
+    game = parseState(current);
+  }
   if (game && (game.phase === 'scoreboard' || game.phase === 'finished') && !game.scoreboardReady) {
     await fillRansomScoreboard(sql, current.code, game, players);
     current = await loadRoom(sql, current.code);
@@ -1773,6 +1813,11 @@ async function handleSubmitNote(req, res, sql) {
   if (!gate.ident.player) return json(res, 403, { error: 'Only players can submit a note' });
   const game = parseState(gate.room);
   if (!game || game.phase !== 'writing') return json(res, 409, { error: 'Not writing right now' });
+  const players = await loadPlayers(sql, gate.code);
+  const playerIds = players.map((player) => player.id);
+  if (allNotesIn(game, playerIds)) {
+    return json(res, 409, { error: 'Everyone is done writing' });
+  }
   const match = (game.matchups || []).find((row) => row.id === body.matchupId);
   if (!match || !(match.playerIds || []).includes(gate.ident.player.id)) {
     return json(res, 403, { error: 'That prompt is not yours' });
@@ -1791,12 +1836,14 @@ async function handleSaveNote(req, res, sql) {
   if (!gate.ident.player) return json(res, 403, { error: 'Only players can save a note' });
   const game = parseState(gate.room);
   if (!game || game.phase !== 'writing') return json(res, 409, { error: 'Not writing right now' });
+  const players = await loadPlayers(sql, gate.code);
+  const playerIds = players.map((player) => player.id);
+  if (allNotesIn(game, playerIds)) {
+    return json(res, 409, { error: 'Everyone is done writing' });
+  }
   const match = (game.matchups || []).find((row) => row.id === body.matchupId);
   if (!match || !(match.playerIds || []).includes(gate.ident.player.id)) {
     return json(res, 403, { error: 'That prompt is not yours' });
-  }
-  if (noteIsSubmitted(match.notes?.[gate.ident.player.id])) {
-    return json(res, 409, { error: 'That note is already in' });
   }
   match.notes = {
     ...(match.notes || {}),

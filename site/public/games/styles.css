@@ -2383,6 +2383,14 @@ body.theme-ransom .host-boot-panel .herd-boot-name {
   gap: 8px;
 }
 
+.ransom-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 12px;
+}
+
 .ransom-customizer {
   margin-top: 14px;
   color: var(--ink);

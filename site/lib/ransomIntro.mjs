@@ -119,6 +119,76 @@ export function fallbackRansomVoteHurry(waitingNames = []) {
   return lines[crypto.randomInt(0, lines.length)];
 }
 
+export const sanitizeRansomWriteHurry = sanitizeRansomVoteHurry;
+
+export function fallbackRansomWriteHurry(waitingNames = []) {
+  const names = (Array.isArray(waitingNames) ? waitingNames : []).filter(Boolean);
+  const name = names.length
+    ? names[crypto.randomInt(0, names.length)]
+    : 'everyone';
+  const lines = names.length
+    ? [
+      'Thirty seconds left. Get those notes in.',
+      'Hurry up with your ransom notes.',
+      "It's not that hard. Finish your notes.",
+      `Come on, ${name}, get your notes in.`,
+      `Hurry up now, ${name}.`,
+      'Clock is ticking. Submit your notes.',
+    ]
+    : [
+      'Thirty seconds left. Get those notes in.',
+      'Hurry up with your ransom notes.',
+      "It's not that hard. Finish your notes.",
+    ];
+  return lines[crypto.randomInt(0, lines.length)];
+}
+
+export async function generateRansomWriteHurry({ waitingNames = [] } = {}) {
+  const waiting = (Array.isArray(waitingNames) ? waitingNames : []).filter(Boolean);
+  const fallback = fallbackRansomWriteHurry(waiting);
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return fallback;
+
+  const nonce = crypto.randomBytes(4).toString('hex');
+  const instruction = `You are the impatient TV host for a party game called Ransom.
+Players are taking too long to finish their ransom notes. About thirty seconds remain.
+Shout a short nudge out loud. Exactly one short sentence, under 14 words. Dry, blunt, game-show energy.
+Examples: "Thirty seconds left. Get those notes in.", "Hurry up with your ransom notes.", "Come on, Pat, get your notes in."
+If you use a player name, pick from the waiting list only. No quotes, no title.
+Use slightly different wording every time. Nonce: ${nonce}.`;
+  const user = waiting.length
+    ? `Still waiting on notes from: ${waiting.join(', ')}.`
+    : 'People are still writing their notes.';
+
+  const deadline = Date.now() + GEMINI_BUDGET_MS;
+  for (const model of GEMINI_MODELS) {
+    const left = deadline - Date.now();
+    if (left < 800) break;
+    try {
+      const res = await fetchWithTimeout(`${geminiUrlFor(model)}?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: instruction }] },
+          contents: [{ role: 'user', parts: [{ text: user }] }],
+          generationConfig: {
+            temperature: 1.25,
+            maxOutputTokens: 48,
+          },
+        }),
+      }, Math.min(GEMINI_TIMEOUT_MS, left));
+      if (!res.ok) continue;
+      const data = await res.json();
+      const text = data.candidates?.[0]?.content?.parts?.find((part) => part.text)?.text;
+      const clean = sanitizeRansomWriteHurry(text);
+      if (clean) return clean;
+    } catch {
+      // Try the next model, then fall back.
+    }
+  }
+  return fallback;
+}
+
 export async function generateRansomVoteHurry({ waitingNames = [] } = {}) {
   const waiting = (Array.isArray(waitingNames) ? waitingNames : []).filter(Boolean);
   const fallback = fallbackRansomVoteHurry(waiting);

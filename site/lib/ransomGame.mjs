@@ -18,6 +18,7 @@ export const RANSOM_INTRO_MS = 40_000;
 export const RANSOM_READ_MS = 90_000;
 export const RANSOM_VOTE_MS = 30_000;
 export const RANSOM_VOTE_HURRY_MS = 15_000;
+export const RANSOM_WRITE_HURRY_MS = 30_000;
 export const RANSOM_HEART_POINTS = 5;
 export const RANSOM_REVEAL_MS = 11_000;
 export const RANSOM_SCOREBOARD_MS = 10_000;
@@ -292,7 +293,7 @@ export function startRansomRound(players, prev = {}) {
       .filter((index) => index >= 0);
   });
   const round = (Number(prev.round) || 0) + 1;
-  return {
+  return clearRansomWriteHurryFields(clearRansomVoteHurryFields({
     ...prev,
     phase: 'writing',
     round,
@@ -307,6 +308,15 @@ export function startRansomRound(players, prev = {}) {
     history: prev.history || [],
     winnerId: null,
     tvRead: Boolean(prev.tvRead),
+  }));
+}
+
+function clearRansomWriteHurryFields(game) {
+  return {
+    ...game,
+    writeHurryKey: '',
+    writeHurryText: '',
+    writeHurryReady: false,
   };
 }
 
@@ -375,6 +385,46 @@ export function setRansomVoteHurry(game, text, matchId) {
     voteHurryKey: String(matchId || ''),
     voteHurryText: line,
     voteHurryReady: true,
+  };
+}
+
+export function ransomWaitingWriters(game, players) {
+  if (!game || game.phase !== 'writing') return [];
+  const seated = seatedRansomIds(game, (players || []).map((player) => player.id));
+  const byId = Object.fromEntries((players || []).map((player) => [player.id, player]));
+  const waiting = new Set();
+  (game.matchups || []).forEach((match) => {
+    (match.playerIds || []).forEach((id) => {
+      if (!seated.includes(id)) return;
+      if (!noteIsSubmitted(match.notes?.[id])) waiting.add(id);
+    });
+  });
+  return [...waiting].map((id) => String(byId[id]?.name || 'Player').trim() || 'Player');
+}
+
+export function ransomWriteHurryDue(game, players, now = Date.now()) {
+  if (!game || game.phase !== 'writing') return false;
+  const roundKey = String(game.round || 0);
+  if (game.writeHurryReady && game.writeHurryKey === roundKey) return false;
+  const ids = (players || []).map((player) => player.id);
+  if (allNotesIn(game, ids)) return false;
+  if (!ransomWaitingWriters(game, players).length) return false;
+  const started = Date.parse(game.phaseStartedAt || '');
+  const ms = Number(game.phaseMs || ransomWriteMs(game));
+  if (!Number.isFinite(started) || ms <= 0) return false;
+  const remaining = started + ms - now;
+  return remaining <= RANSOM_WRITE_HURRY_MS && remaining > 0;
+}
+
+export function setRansomWriteHurry(game, text, roundKey) {
+  if (!game || game.phase !== 'writing') return game;
+  const line = String(text || '').trim();
+  if (!line) return game;
+  return {
+    ...game,
+    writeHurryKey: String(roundKey || game.round || 0),
+    writeHurryText: line,
+    writeHurryReady: true,
   };
 }
 
@@ -656,6 +706,17 @@ export function publicRansomView(game, ident, players) {
       && game.voteHurryReady
       && game.voteHurryKey === voteMatch?.id
       && game.voteHurryText,
+    ),
+    writeHurryText: game.phase === 'writing'
+      && game.writeHurryReady
+      && game.writeHurryKey === String(game.round || 0)
+      ? String(game.writeHurryText || '').trim()
+      : '',
+    writeHurryReady: Boolean(
+      game.phase === 'writing'
+      && game.writeHurryReady
+      && game.writeHurryKey === String(game.round || 0)
+      && game.writeHurryText,
     ),
   };
 }

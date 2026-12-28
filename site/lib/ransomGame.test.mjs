@@ -4,8 +4,11 @@ import {
   dealWords,
   ransomCanHeart,
   ransomHeartScoreAdjust,
+  ransomWriteHurryDue,
+  ransomWaitingWriters,
   RANSOM_COMMON_WORD_SHARE,
   RANSOM_HEART_POINTS,
+  RANSOM_WRITE_HURRY_MS,
   RANSOM_WORD_COUNT,
   scoreMatchup,
 } from './ransomGame.mjs';
@@ -50,5 +53,36 @@ heartGame.matchups[0].hearts = { [voter]: [authorB] };
 const { result, adjust } = ransomHeartScoreAdjust(heartGame.matchups[0], 1);
 assert.equal(result.bHearts, 1);
 assert.equal(adjust[authorB], RANSOM_HEART_POINTS);
+
+const writerId = 'writer-1';
+const writeStarted = Date.now() - 160_000;
+const writingGame = {
+  phase: 'writing',
+  round: 2,
+  phaseStartedAt: new Date(writeStarted).toISOString(),
+  phaseMs: 180_000,
+  assignments: { [writerId]: [0] },
+  matchups: [{
+    id: 'w1',
+    playerIds: [writerId, 'other'],
+    notes: {},
+    words: dealWords(),
+  }],
+};
+const writers = [{ id: writerId, name: 'Pat' }, { id: 'other', name: 'Sam' }];
+assert.deepEqual(ransomWaitingWriters(writingGame, writers), ['Pat']);
+assert.equal(ransomWriteHurryDue(writingGame, writers, Date.now()), true);
+assert.equal(
+  ransomWriteHurryDue({ ...writingGame, writeHurryReady: true, writeHurryKey: '2' }, writers, Date.now()),
+  false,
+);
+assert.equal(
+  ransomWriteHurryDue(
+    writingGame,
+    writers,
+    Date.parse(writingGame.phaseStartedAt) + writingGame.phaseMs - RANSOM_WRITE_HURRY_MS + 1000,
+  ),
+  true,
+);
 
 console.log('ransomGame tests passed');
