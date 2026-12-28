@@ -28,7 +28,7 @@
     },
     "api/auth.mjs": {
       "maxDuration": 60,
-      "includeFiles": "lib/games.mjs,lib/herdJudge.mjs,lib/herdScore.mjs,lib/herdBots.mjs,lib/herdCowLook.mjs,lib/herd-prompts.json,lib/herd-prompts-extra.json,lib/ransomGame.mjs,lib/ransom-prompts.json,lib/ransom-words.json,lib/db.mjs,lib/me.mjs,lib/onboard.mjs,lib/playoffHprojCacheApi.mjs,lib/authServer.mjs,lib/textToSpeech.mjs,src/utils/adminAccounts.js"
+      "includeFiles": "lib/games.mjs,lib/herd*.mjs,lib/herd*.json,lib/ransom*,lib/playoffHproj*.mjs,lib/db.mjs,lib/me.mjs,lib/onboard.mjs,lib/authServer.mjs,lib/textToSpeech.mjs,src/utils/adminAccounts.js"
     }
   },
   "rewrites": [
