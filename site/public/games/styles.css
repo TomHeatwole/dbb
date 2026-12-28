@@ -2366,6 +2366,38 @@ body.theme-ransom .join-hint {
   padding-top: 36px;
 }
 
+.ransom-play-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ransom-play-meta .ransom-timer {
+  margin: 0;
+}
+
+.ransom-prompt-dock {
+  overflow: hidden;
+  transition:
+    max-height 0.24s ease,
+    opacity 0.18s ease,
+    margin 0.24s ease;
+  max-height: 9rem;
+}
+
+.ransom-play-bottom.has-scrolled-words .ransom-prompt-dock {
+  max-height: 0;
+  opacity: 0;
+  margin-top: -4px;
+  pointer-events: none;
+}
+
+.ransom-word-filter {
+  flex-shrink: 0;
+}
+
 .ransom-play-top,
 .ransom-play-bottom,
 .ransom-vote-card {
@@ -2466,6 +2498,7 @@ body.theme-ransom .join-hint {
 .ransom-word-bank {
   display: flex;
   flex-wrap: wrap;
+  align-content: flex-start;
   gap: 6px;
   max-height: 28vh;
   overflow: auto;
@@ -2550,6 +2583,106 @@ body.theme-ransom .brand.compact .prompt {
 @media (max-width: 720px) {
   .ransom-vote-pair {
     grid-template-columns: 1fr;
+  }
+
+  body.has-ransom-writing {
+    overflow: hidden;
+    height: 100dvh;
+  }
+
+  body.has-ransom-writing .shell {
+    height: 100dvh;
+    max-height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+    padding:
+      max(8px, env(safe-area-inset-top, 0px))
+      max(10px, env(safe-area-inset-right, 0px))
+      max(10px, env(safe-area-inset-bottom, 0px))
+      max(10px, env(safe-area-inset-left, 0px));
+    align-items: stretch;
+  }
+
+  body.has-ransom-writing #app {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    max-width: none;
+    display: flex;
+    flex-direction: column;
+  }
+
+  body.has-ransom-writing .ransom-play {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    max-width: none;
+    padding-top: 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  body.has-ransom-writing .ransom-play-top {
+    flex-shrink: 0;
+    padding: 8px 10px;
+  }
+
+  body.has-ransom-writing .ransom-play-top .kicker {
+    margin: 0;
+    font-size: 13px;
+  }
+
+  body.has-ransom-writing .ransom-note {
+    aspect-ratio: 16 / 9;
+    max-height: min(32vh, 220px);
+  }
+
+  body.has-ransom-writing .ransom-play-tools {
+    margin-top: 6px;
+    gap: 6px;
+  }
+
+  body.has-ransom-writing .ransom-remove-zone {
+    min-height: 40px;
+    font-size: 13px;
+  }
+
+  body.has-ransom-writing .ransom-play-bottom {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 8px 10px 10px;
+    overflow: hidden;
+  }
+
+  body.has-ransom-writing .ransom-play-bottom .prompt {
+    font-size: clamp(18px, 5.2vw, 24px);
+    line-height: 1.12;
+    max-width: none;
+    margin: 0 0 4px;
+  }
+
+  body.has-ransom-writing .ransom-word-filter {
+    margin: 0 0 6px;
+    padding: 8px 10px;
+    font-size: 16px;
+  }
+
+  body.has-ransom-writing .ransom-word-bank {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    margin-top: 0;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  body.has-ransom-writing .ransom-bank-word {
+    font-size: 16px;
+    padding: 8px 10px;
   }
 }
 

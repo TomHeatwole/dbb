@@ -693,6 +693,33 @@
     try { ransomTheme.currentTime = 0; } catch (_) {}
   }
 
+  function ransomWritingActive() {
+    if (!isRansom() || state.screen !== 'game') return false;
+    const room = state.room;
+    if (!room || room.phase !== 'writing') return false;
+    const current = room.currentWrite;
+    return Boolean(current && !current.submitted);
+  }
+
+  function syncRansomPlayLayout() {
+    document.body.classList.toggle('has-ransom-writing', ransomWritingActive());
+  }
+
+  function mountRansomWordScroll() {
+    const bank = app.querySelector('[data-ransom-word-bank]');
+    const bottom = app.querySelector('.ransom-play-bottom');
+    if (!bank || !bottom) return;
+    if (bank._ransomScroll) {
+      bank.removeEventListener('scroll', bank._ransomScroll);
+    }
+    const onScroll = () => {
+      bottom.classList.toggle('has-scrolled-words', bank.scrollTop > 10);
+    };
+    bank._ransomScroll = onScroll;
+    bank.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+  }
+
   function syncRansomTheme() {
     if (!ransomThemeWanted()) {
       stopRansomTheme();
@@ -3510,8 +3537,10 @@
       return `
         <section class="ransom-play">
           <div class="ransom-play-top">
-            <p class="kicker">Round ${room.round} · note ${(room.myMatchups || []).findIndex((match) => match.id === current.id) + 1} of 2</p>
-            ${ransomTimerHtml()}
+            <div class="ransom-play-meta">
+              <p class="kicker">Round ${room.round} · note ${(room.myMatchups || []).findIndex((match) => match.id === current.id) + 1} of 2</p>
+              ${ransomTimerHtml()}
+            </div>
             ${renderRansomNote(draft?.pieces || [], { interactive: true })}
             <div class="ransom-play-tools">
               <div class="ransom-remove-zone" data-ransom-remove="1">Remove</div>
@@ -3519,9 +3548,11 @@
             </div>
           </div>
           <div class="ransom-play-bottom">
-            <h1 class="prompt">${escapeHtml(current.prompt)}</h1>
-            <input id="ransom-filter" class="name-input" type="search" placeholder="Find a word" value="${escapeAttr(state.ransomFilter)}" />
-            <div class="ransom-word-bank">
+            <div class="ransom-prompt-dock">
+              <h1 class="prompt">${escapeHtml(current.prompt)}</h1>
+            </div>
+            <input id="ransom-filter" class="name-input ransom-word-filter" type="search" placeholder="Find a word" value="${escapeAttr(state.ransomFilter)}" />
+            <div class="ransom-word-bank" data-ransom-word-bank="1">
               ${words.map((word, index) => {
                 const left = (available[word] || 0) - (used[word] || 0);
                 return `
@@ -4738,6 +4769,7 @@
 
   function render() {
     syncTheme();
+    syncRansomPlayLayout();
     syncRansomTheme();
     const active = document.activeElement;
     const typing = active && active.id === 'herd-answer';
@@ -4843,6 +4875,7 @@
 
     if (isHerd()) syncHerdViews();
     mountCowDock();
+    mountRansomWordScroll();
     flushChatBubbles();
     if (state.room?.phase === 'answering' && answerTimerSecFromRoom()) startAnswerTimer();
     else stopAnswerTimer();
