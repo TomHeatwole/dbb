@@ -3487,12 +3487,14 @@
     return 'Points awarded';
   }
 
-  function renderRansomScoreboard() {
+  function renderRansomScoreboard({ tv = false } = {}) {
+    const ranked = (state.room?.players || []).slice().sort((a, b) => b.score - a.score);
+    const portraitClass = tv ? 'is-tv' : 'is-small';
     return `
-      <div class="scoreboard">
-        ${(state.room?.players || []).slice().sort((a, b) => b.score - a.score).map((p) => `
-          <div class="score-line">
-            <span class="ransom-score-name">${ransomPortrait(p, 'is-small')}${escapeHtml(p.name)}</span>
+      <div class="scoreboard ${tv ? 'ransom-tv-scoreboard' : ''}">
+        ${ranked.map((p, index) => `
+          <div class="score-line ${tv ? 'ransom-tv-score-line' : ''} ${tv && index === 0 ? 'is-leader' : ''}">
+            <span class="ransom-score-name">${ransomPortrait(p, portraitClass)}${escapeHtml(p.name)}</span>
             <b>${p.score || 0}</b>
           </div>
         `).join('')}
@@ -3769,6 +3771,25 @@
       `;
     }
     const winner = (room.players || []).find((p) => p.id === room.winnerId);
+    const tvScoreboard = ransomHostTv();
+    const scorePop = state.ransomTvPulse === 'score' || state.ransomTvPulse === 'finish' || state.ransomTvPulse === 'winner';
+    if (tvScoreboard) {
+      return `
+        <header class="brand compact ransom-tv-scoreboard-brand">
+          <p class="kicker">${phase === 'finished' ? 'Game over' : `Round ${room.round} scores`}</p>
+          <h1>${phase === 'finished' ? (winner ? `${escapeHtml(winner.name)} wins` : 'It is a tie') : 'Scores'}</h1>
+        </header>
+        <section class="ransom-tv-scoreboard-stage">
+          <div class="ransom-tv-scoreboard-wrap ${scorePop ? 'is-pop' : ''}">
+            ${renderRansomScoreboard({ tv: true })}
+          </div>
+          <div class="ransom-tv-scoreboard-actions">
+            ${phase === 'finished' ? `<button class="btn-start" data-action="again" type="button">Play Again?</button>` : `<button class="btn-ghost" data-action="ransom-next" type="button">Next round</button>`}
+            <button class="btn-ghost" data-action="leave" type="button">${state.streamHost || state.room?.streamHost ? 'Leave stream' : 'Close room'}</button>
+          </div>
+        </section>
+      `;
+    }
     return `
       <header class="brand">
         <h1>RANSOM</h1>
@@ -3776,7 +3797,7 @@
       </header>
       <section class="panel">
         ${phase === 'finished' ? `<h2>${winner ? `${escapeHtml(winner.name)} wins` : 'It is a tie'}</h2>` : '<h2>Scores</h2>'}
-        <div class="${state.ransomTvPulse === 'score' || state.ransomTvPulse === 'finish' || state.ransomTvPulse === 'winner' ? 'is-pop' : ''}">
+        <div class="${scorePop ? 'is-pop' : ''}">
           ${renderRansomScoreboard()}
         </div>
         ${phase === 'finished' ? `<button class="btn-start" data-action="again" type="button">Play Again?</button>` : `<button class="btn-ghost" data-action="ransom-next" type="button">Next round</button>`}
