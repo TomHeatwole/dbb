@@ -17,9 +17,11 @@ const GATEWAY_SPEECH_URL = 'https://ai-gateway.vercel.sh/v4/ai/speech-model';
 const CACHE_LIMIT = 40;
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const RATE_MAX = 120;
+const GATEWAY_MAX_ATTEMPTS = 4;
 
 const audioCache = new Map();
 const rateBuckets = new Map();
+let gatewayChain = Promise.resolve();
 
 function json(res, status, body) {
   res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
@@ -91,6 +93,35 @@ function cacheSet(key, value) {
   }
 }
 
+export function gatewayErrorMessage(payload) {
+  if (!payload) return 'Speech generation failed';
+  if (typeof payload.error === 'string' && payload.error.trim()) return payload.error;
+  return payload.error?.message || payload.message || 'Speech generation failed';
+}
+
+export function retryAfterMs(header, message) {
+  const raw = String(header || '').trim();
+  if (raw) {
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 20_000);
+    const date = Date.parse(raw);
+    if (!Number.isNaN(date)) return Math.min(Math.max(0, date - Date.now()), 20_000);
+  }
+  const match = String(message || '').match(/retry after (\d+)\s*s/i);
+  if (match) return Math.min(Number(match[1]) * 1000, 20_000);
+  return null;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function enqueueGateway(task) {
+  const run = gatewayChain.then(task, task);
+  gatewayChain = run.then(() => {}, () => {});
+  return run;
+}
+
 function allowRequest(ip) {
   const now = Date.now();
   const bucket = rateBuckets.get(ip) || [];
@@ -152,48 +183,60 @@ export async function synthesizeSpeech({
   const cached = cacheGet(key);
   if (cached) return { ...cached, cached: true };
 
-  const response = await fetch(GATEWAY_SPEECH_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      'ai-gateway-protocol-version': '0.0.1',
-      'ai-speech-model-specification-version': '4',
-      'ai-model-id': model,
-    },
-    body: JSON.stringify({
-      text: spoken,
-      voice,
-      outputFormat: format,
-    }),
+  return enqueueGateway(async () => {
+    const again = cacheGet(key);
+    if (again) return { ...again, cached: true };
+
+    let lastError = null;
+    for (let attempt = 0; attempt < GATEWAY_MAX_ATTEMPTS; attempt += 1) {
+      const response = await fetch(GATEWAY_SPEECH_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'ai-gateway-protocol-version': '0.0.1',
+          'ai-speech-model-specification-version': '4',
+          'ai-model-id': model,
+        },
+        body: JSON.stringify({
+          text: spoken,
+          voice,
+          outputFormat: format,
+        }),
+      });
+
+      const payload = await response.json().catch(() => ({}));
+      if (response.ok) {
+        if (!payload?.audio) {
+          const error = new Error('Speech generation returned no audio');
+          error.status = 502;
+          throw error;
+        }
+        const result = {
+          audio: Buffer.from(payload.audio, 'base64'),
+          format,
+          model,
+          voice,
+          warnings: Array.isArray(payload.warnings) ? payload.warnings : [],
+          cached: false,
+        };
+        cacheSet(key, result);
+        return result;
+      }
+
+      const message = gatewayErrorMessage(payload);
+      const error = new Error(message);
+      error.status = response.status === 429 ? 429 : response.status >= 500 ? 502 : 502;
+      if (response.status === 401 || response.status === 403) error.status = 503;
+      if (response.status === 402) error.status = 503;
+      error.retryAfterMs = retryAfterMs(response.headers.get('retry-after'), message);
+      lastError = error;
+
+      if (response.status !== 429 || attempt === GATEWAY_MAX_ATTEMPTS - 1) throw error;
+      await sleep(error.retryAfterMs ?? 2 ** attempt * 1000);
+    }
+    throw lastError;
   });
-
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(
-      payload?.error?.message || payload?.message || payload?.error || 'Speech generation failed',
-    );
-    error.status = response.status === 429 ? 429 : response.status >= 500 ? 502 : 502;
-    if (response.status === 401 || response.status === 403) error.status = 503;
-    if (response.status === 402) error.status = 503;
-    throw error;
-  }
-  if (!payload?.audio) {
-    const error = new Error('Speech generation returned no audio');
-    error.status = 502;
-    throw error;
-  }
-
-  const result = {
-    audio: Buffer.from(payload.audio, 'base64'),
-    format,
-    model,
-    voice,
-    warnings: Array.isArray(payload.warnings) ? payload.warnings : [],
-    cached: false,
-  };
-  cacheSet(key, result);
-  return result;
 }
 
 export default async function textToSpeechHandler(req, res) {
@@ -225,6 +268,9 @@ export default async function textToSpeechHandler(req, res) {
     const result = await synthesizeSpeech({ text, voice, format });
     return sendAudio(res, result.audio, result.format, result.cached);
   } catch (error) {
+    if (error.status === 429 && error.retryAfterMs) {
+      res.setHeader('Retry-After', String(Math.ceil(error.retryAfterMs / 1000)));
+    }
     return json(res, error.status || 500, { error: error.message || 'Speech generation failed' });
   }
 }

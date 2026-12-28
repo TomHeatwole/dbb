@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {
   applyDirection,
+  gatewayErrorMessage,
   normalizeSpeechText,
+  retryAfterMs,
   speechCacheKey,
   TTS_DEFAULT_VOICE,
 } from './textToSpeech.mjs';
@@ -23,5 +25,13 @@ assert.equal(
     text: 'Hello',
   }),
 );
+
+assert.equal(
+  gatewayErrorMessage({ error: 'Rate limit exceeded for fish-audio/s3-pro' }),
+  'Rate limit exceeded for fish-audio/s3-pro',
+);
+assert.equal(gatewayErrorMessage({ error: { message: 'Rate limit exceeded' } }), 'Rate limit exceeded');
+assert.equal(retryAfterMs('12', ''), 12000);
+assert.equal(retryAfterMs('', 'Retry after 12s. To request a higher limit'), 12000);
 
 console.log('textToSpeech tests passed');

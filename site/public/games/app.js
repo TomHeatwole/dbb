@@ -680,6 +680,7 @@
       if (Ctx) audioCtx = new Ctx();
     }
     if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
+    if (typeof window.unlockSpeech === 'function') window.unlockSpeech();
     syncRansomTheme();
   }
 
@@ -705,19 +706,50 @@
     document.body.classList.toggle('has-ransom-writing', ransomWritingActive());
   }
 
-  function mountRansomWordScroll() {
-    const bank = app.querySelector('[data-ransom-word-bank]');
-    const bottom = app.querySelector('.ransom-play-bottom');
-    if (!bank || !bottom) return;
-    if (bank._ransomScroll) {
-      bank.removeEventListener('scroll', bank._ransomScroll);
+  function mountRansomPlayScroll() {
+    const play = app.querySelector('.ransom-play');
+    if (play?._ransomScrollOnScroll) {
+      window.removeEventListener('scroll', play._ransomScrollOnScroll);
+      play._ransomScrollOnScroll = null;
     }
-    const onScroll = () => {
-      bottom.classList.toggle('has-scrolled-words', bank.scrollTop > 10);
+    if (!ransomWritingActive() || !play) return;
+
+    const bottom = play.querySelector('.ransom-play-bottom');
+    const top = play.querySelector('.ransom-play-top');
+    const bank = play.querySelector('[data-ransom-word-bank]');
+    const sticky = play.querySelector('.ransom-words-sticky');
+
+    const syncWordsChromeHeight = () => {
+      if (!bank || !sticky || !window.matchMedia('(max-width: 720px)').matches) {
+        if (bank) bank.style.removeProperty('min-height');
+        return;
+      }
+      const chrome = sticky.offsetHeight + 20;
+      bank.style.minHeight = `calc(100dvh - ${chrome}px - env(safe-area-inset-bottom, 0px))`;
     };
-    bank._ransomScroll = onScroll;
-    bank.addEventListener('scroll', onScroll, { passive: true });
+
+    const onScroll = () => {
+      if (!bottom || !top) return;
+      const scrollY = window.scrollY || document.documentElement.scrollTop || 0;
+      const playTop = play.getBoundingClientRect().top + scrollY;
+      const wordsStart = playTop + top.offsetHeight + 12;
+      const intoWords = scrollY >= wordsStart - 16;
+      bottom.classList.toggle('has-scrolled-words', intoWords);
+      play.classList.toggle('is-words-focus', intoWords);
+    };
+
+    play._ransomScrollOnScroll = onScroll;
+    window.addEventListener('scroll', onScroll, { passive: true });
+    syncWordsChromeHeight();
     onScroll();
+    if (play._ransomScrollResize) {
+      window.removeEventListener('resize', play._ransomScrollResize);
+    }
+    play._ransomScrollResize = () => {
+      syncWordsChromeHeight();
+      onScroll();
+    };
+    window.addEventListener('resize', play._ransomScrollResize);
   }
 
   function syncRansomTheme() {
@@ -3349,12 +3381,14 @@
     if (typeof window.prefetchSpeech === 'function') {
       window.prefetchSpeech(prompt, { direction: 'dramatic game show host, clear and punchy' }).catch(() => {});
       window.prefetchSpeech(noteA, { direction: 'read this ransom note as written, slightly awkward' }).catch(() => {});
-      window.prefetchSpeech(noteB, { direction: 'read this ransom note as written, slightly awkward' }).catch(() => {});
     }
     await speakRansomLine(prompt, 'dramatic game show host, clear and punchy', token);
     if (token !== ransomShowToken) return;
     state.ransomHostPage = 'noteA';
     render();
+    if (typeof window.prefetchSpeech === 'function') {
+      window.prefetchSpeech(noteB, { direction: 'read this ransom note as written, slightly awkward' }).catch(() => {});
+    }
     await speakRansomLine(noteA, 'read this ransom note as written, slightly awkward', token);
     if (token !== ransomShowToken) return;
     state.ransomHostPage = 'noteB';
@@ -3548,10 +3582,12 @@
             </div>
           </div>
           <div class="ransom-play-bottom">
-            <div class="ransom-prompt-dock">
-              <h1 class="prompt">${escapeHtml(current.prompt)}</h1>
+            <div class="ransom-words-sticky">
+              <div class="ransom-prompt-dock">
+                <h1 class="prompt">${escapeHtml(current.prompt)}</h1>
+              </div>
+              <input id="ransom-filter" class="name-input ransom-word-filter" type="search" placeholder="Find a word" value="${escapeAttr(state.ransomFilter)}" />
             </div>
-            <input id="ransom-filter" class="name-input ransom-word-filter" type="search" placeholder="Find a word" value="${escapeAttr(state.ransomFilter)}" />
             <div class="ransom-word-bank" data-ransom-word-bank="1">
               ${words.map((word, index) => {
                 const left = (available[word] || 0) - (used[word] || 0);
@@ -4875,7 +4911,7 @@
 
     if (isHerd()) syncHerdViews();
     mountCowDock();
-    mountRansomWordScroll();
+    mountRansomPlayScroll();
     flushChatBubbles();
     if (state.room?.phase === 'answering' && answerTimerSecFromRoom()) startAnswerTimer();
     else stopAnswerTimer();
