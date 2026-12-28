@@ -751,6 +751,59 @@ label {
     padding: 9px 11px;
   }
 
+  .chat-backdrop {
+    padding: 0;
+    place-items: end stretch;
+  }
+
+  .chat-sheet {
+    width: 100%;
+    max-height: min(68dvh, 480px);
+    gap: 8px;
+    padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+    border-radius: 18px 18px 0 0;
+    border-bottom: 0;
+  }
+
+  .chat-sheet h2 {
+    font-size: 18px;
+  }
+
+  .chat-log {
+    min-height: 110px;
+    max-height: min(36dvh, 260px);
+    gap: 6px;
+  }
+
+  .chat-line {
+    padding: 6px 8px;
+    border-width: 2px;
+    border-radius: 10px;
+  }
+
+  .chat-line b {
+    font-size: 11px;
+  }
+
+  .chat-line span {
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  .chat-form {
+    gap: 6px;
+  }
+
+  .chat-form .btn-host {
+    padding: 10px 12px;
+    font-size: 14px;
+  }
+
+  .chat-sheet > .btn-ghost {
+    font-size: 14px;
+    padding: 8px 10px;
+  }
+
   .brand.compact {
     padding-right: 0;
     max-width: 100%;
@@ -1852,11 +1905,37 @@ h1.prompt {
   gap: 8px;
 }
 
+.chat-form .chat-input {
+  width: 100%;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 3px solid #1b2416;
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: Nunito, "Trebuchet MS", sans-serif;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0;
+  text-align: left;
+  box-shadow: 0 3px 0 rgba(27, 36, 22, 0.18);
+  outline: none;
+}
+
+.chat-form .chat-input:focus {
+  background: #fff3c4;
+  box-shadow: 0 0 0 3px var(--gold), 0 3px 0 rgba(27, 36, 22, 0.18);
+}
+
 .chat-form .btn-host {
   width: auto;
   margin: 0;
   padding-left: 16px;
   padding-right: 16px;
+  font-size: 15px;
 }
 
 .settings-fab {
@@ -3003,4 +3082,56 @@ body.theme-ransom .ransom-tv-scoreboard-actions {
     width: clamp(52px, 9vw, 88px);
     height: clamp(52px, 9vw, 88px);
   }
+}
+
+.ransom-tv-winner-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: min(1180px, 96vw);
+  min-height: min(80vh, 900px);
+  margin: 0 auto;
+  padding: clamp(10px, 2vh, 24px) 0;
+  gap: clamp(10px, 2vh, 18px);
+  text-align: center;
+}
+
+.ransom-tv-trophy {
+  font-size: clamp(4rem, 14vw, 9rem);
+  line-height: 1;
+  filter: drop-shadow(0 8px 0 rgba(200, 30, 30, 0.35));
+  animation: ransom-trophy-bob 2.2s ease-in-out infinite;
+}
+
+.ransom-tv-winner-hero {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+
+body.theme-ransom .ransom-tv-winner-name {
+  margin: 0;
+  font-family: "Lilita One", Impact, sans-serif;
+  font-size: clamp(2.4rem, 7vw, 5.5rem);
+  line-height: 1.05;
+  color: #fff6e4;
+  text-shadow: 0 4px 0 rgba(27, 20, 16, 0.35);
+}
+
+body.theme-ransom .ransom-tv-winner-score {
+  margin: 0;
+  font-family: "Lilita One", Impact, sans-serif;
+  font-size: clamp(1.8rem, 5vw, 3.2rem);
+  color: #f0c14a;
+}
+
+.ransom-tv-winner-stage .ransom-tv-scoreboard-wrap {
+  width: 100%;
+  margin-top: clamp(6px, 1.5vh, 14px);
+}
+
+@keyframes ransom-trophy-bob {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-6px) scale(1.04); }
 }

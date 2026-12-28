@@ -80,6 +80,7 @@
     ransomHostMatchId: '',
     ransomIntroStarted: false,
     ransomScoreboardSpoken: '',
+    ransomVoteHurrySpoken: '',
     ransomRevealTick: 0,
     ransomTvPulse: '',
     streamHost: false,
@@ -1705,6 +1706,7 @@
     playIncomingMoos(room.moos);
     syncRansomHostShow(room, prevPhase);
     syncRansomScoreboardSpeech(room);
+    syncRansomVoteHurrySpeech(room);
     syncRansomTheme();
     syncRansomTvCues(room, prevRoom);
     if (isRansom() && room.phase === 'reveal') startRansomRevealClock();
@@ -3616,6 +3618,53 @@
     runRansomScoreboardSpeech(room.scoreboardText, key).catch(() => {});
   }
 
+  function syncRansomVoteHurrySpeech(room) {
+    if (!ransomHostTv() || room?.phase !== 'voting' || !room.voteOpen) {
+      if (room?.phase !== 'voting') state.ransomVoteHurrySpoken = '';
+      return;
+    }
+    if (!room.voteHurryReady || !room.voteHurryText) return;
+    const matchId = room.voteMatch?.id || '';
+    const key = `${room.code}:${matchId}:${room.voteHurryText}`;
+    if (state.ransomVoteHurrySpoken === key) return;
+    state.ransomVoteHurrySpoken = key;
+    const token = ++ransomShowToken;
+    speakRansomLine(
+      room.voteHurryText,
+      'impatient game show host, dry and blunt',
+      token,
+    ).catch(() => {});
+  }
+
+  function renderRansomWinnerTv(winner, room, scorePop) {
+    return `
+      <header class="brand compact ransom-tv-winner-brand">
+        <p class="kicker">Game over</p>
+      </header>
+      <section class="ransom-tv-winner-stage">
+        <div class="ransom-tv-trophy ${scorePop ? 'is-pop' : ''}" aria-hidden="true">🏆</div>
+        ${winner ? `
+          <div class="ransom-tv-winner-hero">
+            ${ransomPortrait(winner, 'is-tv')}
+            <h1 class="ransom-tv-winner-name">${escapeHtml(winner.name)}</h1>
+            <p class="ransom-tv-winner-score">${winner.score || 0} points</p>
+          </div>
+        ` : `
+          <div class="ransom-tv-winner-hero">
+            <h1 class="ransom-tv-winner-name">It is a tie</h1>
+          </div>
+        `}
+        <div class="ransom-tv-scoreboard-wrap ${scorePop ? 'is-pop' : ''}">
+          ${renderRansomScoreboard({ tv: true })}
+        </div>
+        <div class="ransom-tv-scoreboard-actions">
+          <button class="btn-start" data-action="again" type="button">Play Again?</button>
+          <button class="btn-ghost" data-action="leave" type="button">${state.streamHost || state.room?.streamHost ? 'Leave stream' : 'Close room'}</button>
+        </div>
+      </section>
+    `;
+  }
+
   async function runRansomHostIntro(text) {
     const token = ++ransomShowToken;
     state.ransomHostPage = 'intro';
@@ -3773,18 +3822,21 @@
     const winner = (room.players || []).find((p) => p.id === room.winnerId);
     const tvScoreboard = ransomHostTv();
     const scorePop = state.ransomTvPulse === 'score' || state.ransomTvPulse === 'finish' || state.ransomTvPulse === 'winner';
+    if (tvScoreboard && phase === 'finished') {
+      return renderRansomWinnerTv(winner, room, scorePop);
+    }
     if (tvScoreboard) {
       return `
         <header class="brand compact ransom-tv-scoreboard-brand">
-          <p class="kicker">${phase === 'finished' ? 'Game over' : `Round ${room.round} scores`}</p>
-          <h1>${phase === 'finished' ? (winner ? `${escapeHtml(winner.name)} wins` : 'It is a tie') : 'Scores'}</h1>
+          <p class="kicker">Round ${room.round} scores</p>
+          <h1>Scores</h1>
         </header>
         <section class="ransom-tv-scoreboard-stage">
           <div class="ransom-tv-scoreboard-wrap ${scorePop ? 'is-pop' : ''}">
             ${renderRansomScoreboard({ tv: true })}
           </div>
           <div class="ransom-tv-scoreboard-actions">
-            ${phase === 'finished' ? `<button class="btn-start" data-action="again" type="button">Play Again?</button>` : `<button class="btn-ghost" data-action="ransom-next" type="button">Next round</button>`}
+            <button class="btn-ghost" data-action="ransom-next" type="button">Next round</button>
             <button class="btn-ghost" data-action="leave" type="button">${state.streamHost || state.room?.streamHost ? 'Leave stream' : 'Close room'}</button>
           </div>
         </section>
@@ -4771,7 +4823,7 @@
           <h2>${isRansom() ? 'Room chat' : 'Pasture chat'}</h2>
           <div class="chat-log">${renderChatLog()}</div>
           <form class="chat-form" data-form="chat">
-            <input id="herd-chat" class="name-input" type="text" maxlength="140" autocomplete="off" placeholder="${isRansom() ? 'Message the room' : 'Message the herd'}" value="${escapeAttr(state.chatDraft)}" />
+            <input id="herd-chat" class="chat-input" type="text" maxlength="140" autocomplete="off" enterkeyhint="send" placeholder="${isRansom() ? 'Message the room' : 'Message the herd'}" value="${escapeAttr(state.chatDraft)}" />
             <button class="btn-host" type="submit" ${state.chatBusy ? 'disabled' : ''}>Send</button>
           </form>
           <button class="btn-ghost" data-action="chat-close" type="button">Close</button>
@@ -4801,8 +4853,7 @@
     } finally {
       state.chatBusy = false;
       render();
-      const input = document.getElementById('herd-chat');
-      if (input && state.chatOpen) input.focus();
+      if (state.chatOpen) focusChatInput();
       scrollChatLog();
     }
   }
@@ -4810,6 +4861,15 @@
   function scrollChatLog() {
     const log = overlayRoot?.querySelector('.chat-log');
     if (log) log.scrollTop = log.scrollHeight;
+  }
+
+  function shouldAutoFocusChatInput() {
+    return !window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+  }
+
+  function focusChatInput() {
+    if (!shouldAutoFocusChatInput()) return;
+    document.getElementById('herd-chat')?.focus();
   }
 
   function patchChatUi() {
@@ -5497,7 +5557,7 @@
         state.manualJudge = false;
         state.chatSeenId = latestChatMessageId();
         render();
-        document.getElementById('herd-chat')?.focus();
+        focusChatInput();
         scrollChatLog();
       }
       if (action === 'chat-close') {

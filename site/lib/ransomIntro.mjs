@@ -85,6 +85,86 @@ export function fallbackRansomScoreboard(leaders, { finished } = {}) {
     : `${top[0].name} leads with ${top[0].score} points. ${top[1].name} is second with ${top[1].score}.`;
 }
 
+export function sanitizeRansomVoteHurry(value) {
+  const text = String(value || '')
+    .replace(/\s+/g, ' ')
+    .replace(/^["'\s]+|["'\s]+$/g, '')
+    .trim();
+  if (!text) return '';
+  const sentence = text.split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter(Boolean)[0] || text;
+  const words = sentence.split(/\s+/).filter(Boolean);
+  if (words.length > 14) return `${words.slice(0, 14).join(' ')}.`;
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
+export function fallbackRansomVoteHurry(waitingNames = []) {
+  const names = (Array.isArray(waitingNames) ? waitingNames : []).filter(Boolean);
+  const name = names.length
+    ? names[crypto.randomInt(0, names.length)]
+  : 'everyone';
+  const lines = names.length
+    ? [
+      'Hurry up now.',
+      "It's not that hard.",
+      `Come on and vote now, ${name}.`,
+      `Hurry up now, ${name}.`,
+      `It's not that hard, ${name}.`,
+      'Come on and vote already.',
+    ]
+    : [
+      'Hurry up now.',
+      "It's not that hard.",
+      'Come on and vote already.',
+    ];
+  return lines[crypto.randomInt(0, lines.length)];
+}
+
+export async function generateRansomVoteHurry({ waitingNames = [] } = {}) {
+  const waiting = (Array.isArray(waitingNames) ? waitingNames : []).filter(Boolean);
+  const fallback = fallbackRansomVoteHurry(waiting);
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return fallback;
+
+  const nonce = crypto.randomBytes(4).toString('hex');
+  const instruction = `You are the impatient TV host for a party game called Ransom.
+Players are taking too long to vote. Shout a short nudge out loud.
+Exactly one short sentence, under 12 words. Dry, blunt, game-show energy.
+Examples of the vibe: "Hurry up now.", "It's not that hard.", "Come on and vote now, Pat."
+If you use a player name, pick from the waiting list only. No quotes, no title.
+Use slightly different wording every time. Nonce: ${nonce}.`;
+  const user = waiting.length
+    ? `Still waiting on votes from: ${waiting.join(', ')}.`
+    : 'People are stalling on their votes.';
+
+  const deadline = Date.now() + GEMINI_BUDGET_MS;
+  for (const model of GEMINI_MODELS) {
+    const left = deadline - Date.now();
+    if (left < 800) break;
+    try {
+      const res = await fetchWithTimeout(`${geminiUrlFor(model)}?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: instruction }] },
+          contents: [{ role: 'user', parts: [{ text: user }] }],
+          generationConfig: {
+            temperature: 1.25,
+            maxOutputTokens: 40,
+          },
+        }),
+      }, Math.min(GEMINI_TIMEOUT_MS, left));
+      if (!res.ok) continue;
+      const data = await res.json();
+      const text = data.candidates?.[0]?.content?.parts?.find((part) => part.text)?.text;
+      const clean = sanitizeRansomVoteHurry(text);
+      if (clean) return clean;
+    } catch {
+      // Try the next model, then fall back.
+    }
+  }
+  return fallback;
+}
+
 export async function generateRansomScoreboard({ leaders, finished } = {}) {
   const top = Array.isArray(leaders) ? leaders : [];
   const fallback = fallbackRansomScoreboard(top, { finished });

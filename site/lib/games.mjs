@@ -51,6 +51,9 @@ import {
   ransomWriteSec,
   setRansomIntroText,
   setRansomScoreboardText,
+  setRansomVoteHurry,
+  ransomVoteHurryDue,
+  ransomWaitingVoters,
   startRansomIntro,
   startRansomRound,
   tickBots as tickRansomBots,
@@ -59,8 +62,10 @@ import {
 import {
   fallbackRansomIntro,
   fallbackRansomScoreboard,
+  fallbackRansomVoteHurry,
   generateRansomIntro,
   generateRansomScoreboard,
+  generateRansomVoteHurry,
   ransomLeaders,
 } from './ransomIntro.mjs';
 
@@ -1615,6 +1620,38 @@ async function beginRansomIntro(sql, code, prev) {
 }
 
 const ransomScoreboardFills = new Set();
+const ransomVoteHurryFills = new Set();
+
+async function fillRansomVoteHurry(sql, code, game, players) {
+  if (!ransomVoteHurryDue(game, players)) return game;
+  const match = game.matchups?.[game.voteIndex];
+  if (!match?.id) return game;
+  const fillKey = `${code}:${match.id}`;
+  if (ransomVoteHurryFills.has(fillKey)) return game;
+  ransomVoteHurryFills.add(fillKey);
+  try {
+    const waiting = ransomWaitingVoters(game, players);
+    const hurryText = await generateRansomVoteHurry({ waitingNames: waiting })
+      || fallbackRansomVoteHurry(waiting);
+    const latestRoom = await loadRoom(sql, code);
+    const latest = parseState(latestRoom);
+    if (!latest || latest.phase !== 'voting' || !latest.voteOpen) return latest;
+    const latestMatch = latest.matchups?.[latest.voteIndex];
+    if (!latestMatch || latestMatch.id !== match.id) return latest;
+    if (latest.voteHurryReady && latest.voteHurryKey === match.id) return latest;
+    const stillWaiting = ransomWaitingVoters(latest, players);
+    if (!stillWaiting.length) return latest;
+    const next = setRansomVoteHurry(
+      latest,
+      hurryText || fallbackRansomVoteHurry(stillWaiting),
+      match.id,
+    );
+    await saveRoomState(sql, code, 'voting', next);
+    return next;
+  } finally {
+    ransomVoteHurryFills.delete(fillKey);
+  }
+}
 
 async function fillRansomScoreboard(sql, code, game, players) {
   if (!game || (game.phase !== 'scoreboard' && game.phase !== 'finished') || game.scoreboardReady) {
@@ -1713,6 +1750,11 @@ async function tickRansomRoom(sql, room, players) {
     game = parseState(current);
     players = await loadPlayers(sql, current.code);
     if (!game) return current;
+  }
+  if (game && game.phase === 'voting' && game.voteOpen && ransomVoteHurryDue(game, players)) {
+    await fillRansomVoteHurry(sql, current.code, game, players);
+    current = await loadRoom(sql, current.code);
+    game = parseState(current);
   }
   if (game && (game.phase === 'scoreboard' || game.phase === 'finished') && !game.scoreboardReady) {
     await fillRansomScoreboard(sql, current.code, game, players);

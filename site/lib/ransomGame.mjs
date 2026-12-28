@@ -17,6 +17,7 @@ export const RANSOM_WRITE_SEC_MAX = 300;
 export const RANSOM_INTRO_MS = 40_000;
 export const RANSOM_READ_MS = 90_000;
 export const RANSOM_VOTE_MS = 30_000;
+export const RANSOM_VOTE_HURRY_MS = 15_000;
 export const RANSOM_HEART_POINTS = 5;
 export const RANSOM_REVEAL_MS = 11_000;
 export const RANSOM_SCOREBOARD_MS = 10_000;
@@ -225,26 +226,71 @@ export function startRansomRound(players, prev = {}) {
   };
 }
 
+function clearRansomVoteHurryFields(game) {
+  return {
+    ...game,
+    voteHurryKey: '',
+    voteHurryText: '',
+    voteHurryReady: false,
+  };
+}
+
 function beginVoting(next) {
-  next.phase = 'voting';
-  next.phaseStartedAt = new Date().toISOString();
-  if (next.tvRead) {
-    next.voteOpen = false;
-    next.phaseMs = RANSOM_READ_MS;
+  const opened = clearRansomVoteHurryFields({
+    ...next,
+    phase: 'voting',
+    phaseStartedAt: new Date().toISOString(),
+  });
+  if (opened.tvRead) {
+    opened.voteOpen = false;
+    opened.phaseMs = RANSOM_READ_MS;
   } else {
-    next.voteOpen = true;
-    next.phaseMs = RANSOM_VOTE_MS;
+    opened.voteOpen = true;
+    opened.phaseMs = RANSOM_VOTE_MS;
   }
-  return next;
+  return opened;
 }
 
 export function openRansomVote(game, now = Date.now()) {
   if (!game || game.phase !== 'voting' || game.voteOpen) return game;
-  return {
+  return clearRansomVoteHurryFields({
     ...game,
     voteOpen: true,
     phaseStartedAt: new Date(now).toISOString(),
     phaseMs: RANSOM_VOTE_MS,
+  });
+}
+
+export function ransomWaitingVoters(game, players) {
+  const match = game?.matchups?.[game.voteIndex];
+  if (!match) return [];
+  const seated = seatedRansomIds(game, (players || []).map((player) => player.id));
+  const byId = Object.fromEntries((players || []).map((player) => [player.id, player]));
+  return matchupVoters(match, seated)
+    .filter((id) => !match.votes?.[id])
+    .map((id) => String(byId[id]?.name || 'Player').trim() || 'Player');
+}
+
+export function ransomVoteHurryDue(game, players, now = Date.now()) {
+  if (!game || game.phase !== 'voting' || !game.voteOpen) return false;
+  const match = game.matchups?.[game.voteIndex];
+  if (!match) return false;
+  if (game.voteHurryReady && game.voteHurryKey === match.id) return false;
+  if (!ransomWaitingVoters(game, players).length) return false;
+  const started = Date.parse(game.phaseStartedAt || '');
+  if (!Number.isFinite(started)) return false;
+  return now >= started + RANSOM_VOTE_HURRY_MS;
+}
+
+export function setRansomVoteHurry(game, text, matchId) {
+  if (!game || game.phase !== 'voting') return game;
+  const line = String(text || '').trim();
+  if (!line) return game;
+  return {
+    ...game,
+    voteHurryKey: String(matchId || ''),
+    voteHurryText: line,
+    voteHurryReady: true,
   };
 }
 
@@ -493,6 +539,19 @@ export function publicRansomView(game, ident, players) {
       (game.phase === 'scoreboard' || game.phase === 'finished')
       && game.scoreboardReady
       && game.scoreboardText,
+    ),
+    voteHurryText: game.phase === 'voting'
+      && game.voteOpen
+      && game.voteHurryReady
+      && game.voteHurryKey === voteMatch?.id
+      ? String(game.voteHurryText || '').trim()
+      : '',
+    voteHurryReady: Boolean(
+      game.phase === 'voting'
+      && game.voteOpen
+      && game.voteHurryReady
+      && game.voteHurryKey === voteMatch?.id
+      && game.voteHurryText,
     ),
   };
 }
