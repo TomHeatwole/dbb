@@ -7,6 +7,7 @@
 import meHandler from '../lib/me.mjs';
 import onboardHandler from '../lib/onboard.mjs';
 import gamesHandler from '../lib/games.mjs';
+import textToSpeechHandler from '../lib/textToSpeech.mjs';
 import {
   handlePlayoffHprojGet,
   handlePlayoffHprojPost,
@@ -21,6 +22,20 @@ function wantsGames(req) {
       return true;
     }
     return /\/api\/games\/?$/.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function wantsTts(req) {
+  const q = req.query || {};
+  if (q.tts === '1' || q.tts === 'true') return true;
+  try {
+    const url = new URL(req.url || '', 'http://localhost');
+    if (url.searchParams.get('tts') === '1' || url.searchParams.get('tts') === 'true') {
+      return true;
+    }
+    return /\/api\/tts\/?$/.test(url.pathname);
   } catch {
     return false;
   }
@@ -41,6 +56,9 @@ function wantsPlayoffHproj(req) {
 }
 
 export default async function handler(req, res) {
+  if (wantsTts(req)) {
+    return textToSpeechHandler(req, res);
+  }
   if (wantsGames(req)) {
     return gamesHandler(req, res);
   }

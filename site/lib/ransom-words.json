@@ -1,0 +1,66 @@
+{
+  "glue": [
+    "the", "a", "an", "of", "to", "and", "in", "on", "for", "with", "my", "your",
+    "his", "her", "our", "is", "are", "was", "be", "it", "this", "that", "not",
+    "no", "yes", "please", "just", "very", "too", "so", "but", "or", "if", "from",
+    "at", "by", "up", "out", "off", "all", "some", "more", "less", "than", "then",
+    "into", "over", "under", "again", "never", "always", "maybe", "because"
+  ],
+  "adjectives": [
+    "moist", "forbidden", "crusty", "haunted", "soggy", "illegal", "divine", "feral",
+    "lukewarm", "cursed", "majestic", "sweaty", "ancient", "radioactive", "tiny",
+    "enormous", "suspicious", "glorious", "damp", "spicy", "naked", "fancy",
+    "broken", "secret", "wet", "crispy", "holy", "unholy", "premium", "discount",
+    "expired", "organic", "artificial", "emotional", "aggressive", "polite",
+    "chaotic", "sleepy", "hungry", "lonely", "rich", "broke", "famous", "invisible",
+    "sticky", "fluffy", "crunchy", "greasy", "sparkly", "dusty", "moldy", "fresh",
+    "raw", "cooked", "frozen", "melted", "giant", "awkward", "smooth", "chunky",
+    "limited", "official", "bootleg", "vintage", "futuristic", "medieval",
+    "corporate", "homemade", "wholesome", "sinful", "blessed", "doomed", "lucky",
+    "salty", "bitter", "sweet", "sour", "numb", "itchy", "swollen",
+    "unhinged", "deluxe", "budget"
+  ],
+  "nouns": [
+    "nipples", "grandma", "lasagna", "taxes", "cult", "hamster", "yacht", "divorce",
+    "WiFi", "therapist", "raccoon", "pope", "burrito", "lawsuit", "goblin",
+    "senator", "pickle", "moon", "landlord", "cryptid", "hotdog", "priest",
+    "algorithm", "dumpster", "prince", "witch", "casserole", "intern", "CEO",
+    "ghost", "pigeon", "meatball", "prophecy", "coupon", "subpoena", "toaster",
+    "mayor", "ferret", "waffle", "demon", "potato", "oracle", "minivan",
+    "barista", "kraken", "nugget", "congress", "wizard", "meatloaf", "influencer",
+    "spaceship", "butt", "thighs", "beard", "mullet", "crocs", "boomer",
+    "ex", "crush", "boss", "HR", "Karen", "sandwich", "pizza", "taco", "sushi",
+    "ramen", "bagel", "donut", "nachos", "Costco", "IKEA", "DMV", "IRS", "HOA",
+    "voicemail", "PowerPoint", "spreadsheet", "password", "crypto", "bitcoin",
+    "mortgage", "timeshare", "clown", "mime", "vampire", "werewolf", "zombie",
+    "alien", "robot", "cowboy", "pirate", "ninja", "knight", "princess", "dragon",
+    "unicorn", "troll", "ogre", "fairy", "mermaid", "yeti", "bigfoot", "dentist",
+    "plumber", "coach", "loans", "station", "pocket", "quest", "NPC", "loot", "glitch",
+    "hot pocket"
+  ],
+  "verbs": [
+    "yeet", "smooch", "devour", "haunt", "audit", "summon", "lick", "forbid",
+    "worship", "cancel", "ghost", "simp", "bonk", "eat", "drink", "kiss", "hug",
+    "slap", "steal", "borrow", "invest", "sue", "marry", "bless", "curse",
+    "banish", "honk", "nibble", "sniff", "crave", "scream", "whisper",
+    "betray", "forgive", "unfollow", "subscribe", "unsubscribe", "microwave",
+    "photocopy", "baptize", "evict", "foreclose", "manifest", "gaslight",
+    "gatekeep", "girlboss", "rot", "bloom", "explode", "implode", "vibrate"
+  ],
+  "funny": [
+    "based", "cringe", "sus", "rizz", "gyatt", "skibidi", "sigma", "Ohio",
+    "Florida", "delulu", "ick", "situationship", "beige flag", "sheesh",
+    "bussin", "mid", "ratio", "cope", "seethe", "mald", "grass", "issue",
+    "girl", "dinner", "boy", "math", "Roman", "Empire", "quiet", "luxury",
+    "looksmaxxing", "mewing", "aura", "yap", "brainrot", "lore", "canon",
+    "armor", "plot", "vibe"
+  ],
+  "nsfw": [
+    "horny", "nudes", "onlyfans", "hookup", "booty", "thicc", "daddy", "mommy",
+    "kink", "spank", "moan", "orgy", "condom", "vibrator", "boner", "tits",
+    "ass", "dick", "pussy", "cum", "sex", "nude", "slut", "thirsty"
+  ],
+  "suffixes": [
+    "s", "ing", "ed", "er", "ly", "'s", "es"
+  ]
+}

@@ -357,6 +357,15 @@ button, .btn {
   gap: 8px;
 }
 
+.test-role-row--ransom {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+.test-role-row--ransom .test-role-btn {
+  font-size: 16px;
+  padding: 10px 8px;
+}
+
 .test-role-btn {
   font-size: 20px;
   background: #fffaf0;
@@ -1361,6 +1370,7 @@ h1.prompt {
 .reveal-row, .group-card, .score-line {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 12px;
   border: 3px solid #1b2416;
   border-radius: 14px;
@@ -2088,3 +2098,538 @@ h1.prompt {
 }
 
 .mad-select { width: min(180px, 46%); }
+
+.game-art--ransom {
+  background: #f3d7b0;
+}
+
+.ransom-mark {
+  width: 64px;
+  height: 64px;
+}
+
+.brand-mark.ransom-mark {
+  width: 72px;
+  height: 72px;
+}
+
+.ransom-host-box {
+  display: grid;
+  gap: 10px;
+}
+
+.ransom-host-box .btn-host {
+  width: 100%;
+}
+
+.play-device-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.play-device-btn {
+  flex: 1;
+  font-size: 15px;
+  line-height: 1.2;
+  padding: 10px 12px;
+}
+
+.info-tip-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.info-tip {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 18px;
+  line-height: 1;
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 3px 0 #1b2416;
+}
+
+.info-tip-bubble {
+  display: none;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border: 3px solid #1b2416;
+  border-radius: 14px;
+  background: #fffaf0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.info-tip-bubble.is-open,
+.info-tip-wrap:hover + .info-tip-bubble,
+.play-device-row:hover + .info-tip-bubble,
+.info-tip-wrap:focus-within + .info-tip-bubble {
+  display: block;
+}
+
+body.theme-ransom {
+  --field: #2a1210;
+  --field-deep: #140908;
+  --cream: #f6ead4;
+  --ink: #1b1410;
+  --muted: #6d5848;
+  --coral: #c81e1e;
+  --coral-dark: #8d1212;
+  --gold: #e2b15a;
+  --card: #f7edd8;
+  background: var(--field-deep);
+}
+
+body.theme-ransom .pasture-bg {
+  background:
+    radial-gradient(circle at 14% 16%, rgba(200, 30, 30, 0.22), transparent 30%),
+    radial-gradient(circle at 86% 10%, rgba(226, 177, 90, 0.16), transparent 26%),
+    radial-gradient(circle at 70% 88%, rgba(90, 28, 22, 0.55), transparent 34%),
+    repeating-linear-gradient(
+      -12deg,
+      transparent 0 18px,
+      rgba(246, 234, 212, 0.025) 18px 20px
+    ),
+    linear-gradient(180deg, #3a1814 0%, #2a1210 42%, #140908 100%);
+}
+
+body.theme-ransom .brand h1 {
+  color: #f3d7b0;
+  text-shadow: 0 4px 0 #6a1010, 0 10px 24px rgba(0, 0, 0, 0.4);
+}
+
+body.theme-ransom .brand p,
+body.theme-ransom .kicker {
+  color: #e8c9a4;
+}
+
+body.theme-ransom .panel,
+body.theme-ransom .lobby-hero,
+body.theme-ransom .ransom-roster,
+body.theme-ransom .host-boot-panel {
+  background: var(--card);
+  color: var(--ink);
+}
+
+body.theme-ransom .host-boot-panel h3,
+body.theme-ransom .host-boot-panel .lede,
+body.theme-ransom .host-boot-panel .herd-boot-name {
+  color: var(--ink);
+}
+
+.ransom-lobby {
+  width: min(920px, 100%);
+}
+
+.ransom-roster {
+  width: 100%;
+  border: 4px solid #1b1410;
+  border-radius: 22px;
+  padding: 16px;
+  margin: 14px 0;
+}
+
+.ransom-roster h2 {
+  margin: 0 0 10px;
+  font-family: "Lilita One", Impact, sans-serif;
+  font-size: 28px;
+}
+
+.ransom-player-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ransom-player-list li {
+  display: flex;
+  justify-content: flex-start;
+  gap: 10px;
+  align-items: center;
+  border: 3px solid #1b1410;
+  border-radius: 14px;
+  padding: 8px 12px;
+  background: #fff;
+  font-weight: 800;
+}
+
+.ransom-player-list li span:not(.ransom-portrait) {
+  flex: 1;
+}
+
+.ransom-portrait {
+  display: inline-grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  flex: 0 0 auto;
+}
+
+.ransom-portrait.is-small {
+  width: 36px;
+  height: 36px;
+}
+
+.ransom-portrait svg,
+.criminal-preview svg {
+  width: 100%;
+  height: 100%;
+}
+
+.criminal-preview svg {
+  width: 96px;
+  height: 96px;
+}
+
+.ransom-reveal-name,
+.ransom-score-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ransom-customizer {
+  margin-top: 14px;
+  color: var(--ink);
+}
+
+body.theme-ransom .ransom-customizer {
+  background: var(--card);
+  color: var(--ink);
+  border-color: #1b1410;
+}
+
+body.theme-ransom .ransom-customizer .cow-customizer-title,
+body.theme-ransom .ransom-customizer .cow-option-label,
+body.theme-ransom .ransom-customizer .cow-option-value {
+  color: var(--ink);
+}
+
+body.theme-ransom .ransom-customizer .cow-customizer-note {
+  color: var(--muted);
+}
+
+body.theme-ransom .ransom-customizer .cow-cycle-btn {
+  border-color: #1b1410;
+  color: #1b1410;
+  box-shadow: 0 3px 0 #1b1410;
+}
+
+.ransom-player-list b {
+  margin-left: auto;
+  color: #8d1212;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.empty-ransom,
+.ransom-device-note {
+  margin: 8px 0 0;
+  font-weight: 700;
+}
+
+body.theme-ransom .ransom-device-note {
+  color: #f6ead4;
+  text-align: center;
+}
+
+body.theme-ransom .lobby .btn-ghost,
+body.theme-ransom .ransom-lobby .btn-ghost {
+  color: var(--cream);
+}
+
+body.theme-ransom .join-hint {
+  color: #5d4638;
+}
+
+@media (min-width: 900px) {
+  body.theme-ransom .ransom-lobby .room-code span {
+    font-size: clamp(56px, 8vw, 92px);
+    min-width: 0.9em;
+  }
+}
+
+.ransom-play {
+  width: min(720px, 100%);
+  display: grid;
+  gap: 12px;
+  padding-top: 36px;
+}
+
+.ransom-play-top,
+.ransom-play-bottom,
+.ransom-vote-card {
+  background: #f7edd8;
+  color: #1b1410;
+  border: 4px solid #1b1410;
+  border-radius: 22px;
+  padding: 12px;
+}
+
+.ransom-note {
+  position: relative;
+  container-type: inline-size;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 8 / 5;
+  background:
+    linear-gradient(#efe0c4, #efe0c4),
+    repeating-linear-gradient(
+      0deg,
+      transparent 0 3.75cqw,
+      rgba(27, 20, 16, 0.06) 3.75cqw 3.9cqw
+    );
+  border: 0.42cqw dashed #1b1410;
+  border-radius: 2.2cqw;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.ransom-note.is-dragging {
+  overflow: visible;
+  z-index: 3;
+}
+
+.ransom-cut {
+  position: absolute;
+  display: inline-block;
+  border: 0.28cqw solid #1b1410;
+  background: #fffdf6;
+  color: #1b1410;
+  padding: 0.55cqw 1.1cqw;
+  font-size: 2.5cqw;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0.28cqw 0.28cqw 0 rgba(0, 0, 0, 0.18);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.ransom-cut.is-on {
+  outline: 0.42cqw solid #c81e1e;
+}
+
+.ransom-cut.is-dragging {
+  z-index: 6;
+  cursor: grabbing;
+}
+
+.ransom-cut.is-suffix {
+  font-size: 2.1cqw;
+  padding: 0.42cqw 0.83cqw;
+  min-width: 3.9cqw;
+  text-align: center;
+}
+
+.ransom-cut.cut-a { font-family: "Lilita One", Impact, sans-serif; background: #fff3b0; }
+.ransom-cut.cut-b { font-family: Georgia, serif; background: #f7d6d0; text-transform: uppercase; }
+.ransom-cut.cut-c { font-family: "Nunito", sans-serif; font-weight: 800; background: #d9ecff; }
+.ransom-cut.cut-d { font-family: Impact, sans-serif; background: #e4f5d4; letter-spacing: 0.04em; }
+
+.ransom-play-tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ransom-remove-zone {
+  display: grid;
+  place-items: center;
+  min-height: 48px;
+  border: 3px dashed #8d1212;
+  border-radius: 14px;
+  background: #fff6f4;
+  color: #8d1212;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.ransom-remove-zone.is-hot {
+  border-style: solid;
+  background: #c81e1e;
+  color: #fffdf6;
+}
+
+.ransom-word-bank {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 28vh;
+  overflow: auto;
+  margin-top: 8px;
+}
+
+.ransom-bank-word {
+  font-size: 15px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.ransom-bank-word.is-used {
+  opacity: 0.35;
+}
+
+.ransom-read-stage {
+  width: min(980px, 100%);
+  display: grid;
+  gap: 16px;
+  justify-items: center;
+}
+
+.ransom-read-prompt {
+  margin: 24px 0 8px;
+  max-width: 18ch;
+  font-family: "Lilita One", Impact, sans-serif;
+  font-size: clamp(36px, 7vw, 72px);
+  line-height: 1.05;
+  text-align: center;
+}
+
+.ransom-read-note {
+  width: min(720px, 100%);
+}
+
+.ransom-read-note .ransom-note {
+  height: auto;
+}
+
+.ransom-vote-stage {
+  width: min(980px, 100%);
+}
+
+.ransom-vote-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.ransom-vote-card {
+  text-align: left;
+  width: 100%;
+}
+
+.ransom-vote-card.is-votable {
+  cursor: pointer;
+}
+
+.ransom-vote-card.is-on {
+  box-shadow: 0 0 0 4px #c81e1e;
+}
+
+.ransom-vote-card .ransom-note {
+  height: auto;
+}
+
+.ransom-timer {
+  margin: 0 0 8px;
+  font-family: "Lilita One", Impact, sans-serif;
+  font-size: 28px;
+  color: #c81e1e;
+}
+
+body.theme-ransom .ransom-play .prompt,
+body.theme-ransom .brand.compact .prompt {
+  font-size: clamp(22px, 4vw, 36px);
+  line-height: 1.1;
+}
+
+@media (max-width: 720px) {
+  .ransom-vote-pair {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ransom-stream-note {
+  margin: 0;
+  font-size: 14px;
+}
+
+.ransom-vote-tally {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ransom-vote-stamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 18px;
+}
+
+.ransom-vote-stamp {
+  color: #c81e1e;
+  font-size: 18px;
+  line-height: 1;
+  animation: ransom-stamp-in 0.28s ease-out both;
+  animation-delay: calc(var(--stamp, 0) * 20ms);
+}
+
+.ransom-vote-stamp.is-new {
+  animation-duration: 0.36s;
+}
+
+.ransom-vote-inbox {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  margin: 10px 0 4px;
+}
+
+.ransom-submit-count.is-pop,
+.ransom-vote-inbox.is-pop,
+.panel .is-pop {
+  animation: ransom-tv-pop 0.42s ease-out;
+}
+
+@keyframes ransom-tv-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+.ransom-vote-count {
+  margin: 0;
+  font-weight: 800;
+}
+
+.ransom-vote-card.is-winner {
+  box-shadow: 0 0 0 4px #c81e1e, 0 10px 0 rgba(200, 30, 30, 0.18);
+  transform: translateY(-4px) scale(1.02);
+  transition: transform 0.35s ease, box-shadow 0.35s ease;
+}
+
+.ransom-vote-card.is-loser {
+  opacity: 0.72;
+  transform: scale(0.98);
+  transition: transform 0.35s ease, opacity 0.35s ease;
+}
+
+.ransom-vote-card.is-tie {
+  box-shadow: 0 0 0 4px #e2b15a;
+}
+
+@keyframes ransom-stamp-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(1.4) rotate(-12deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

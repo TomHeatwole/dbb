@@ -45,6 +45,7 @@ const server = http.createServer(async (req, res) => {
     '/api/auth': './api/auth.mjs',
     '/api/playoff-hproj': './api/auth.mjs',
     '/api/games': './api/auth.mjs',
+    '/api/tts': './api/auth.mjs',
   };
 
   const getHandlers = {
@@ -67,6 +68,7 @@ const server = http.createServer(async (req, res) => {
     '/api/auth': './api/auth.mjs',
     '/api/playoff-hproj': './api/auth.mjs',
     '/api/games': './api/auth.mjs',
+    '/api/tts': './api/auth.mjs',
     '/api/track-drives': './api/ncaaf-drives.mjs',
     '/api/track-sop2': './api/fanduel-sop.mjs',
     '/api/track-corners': './api/pl-corners.mjs',
@@ -113,6 +115,9 @@ const server = http.createServer(async (req, res) => {
         }
         if (pathname === '/api/games') {
           req.query.games = '1';
+        }
+        if (pathname === '/api/tts') {
+          req.query.tts = '1';
         }
         const { default: handler } = await import(`${handlerName}?v=${Date.now()}`);
         await handler(req, res);

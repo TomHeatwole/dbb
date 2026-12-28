@@ -207,6 +207,16 @@ async function main() {
     }
   });
 
+  app.all('/api/tts', async (req, res) => {
+    try {
+      req.query = { ...req.query, tts: req.query?.tts || '1' };
+      const { default: handler } = await import('./api/auth.mjs');
+      return handler(req, res);
+    } catch (e) {
+      return res.status(500).json({ error: e.message });
+    }
+  });
+
   app.get(['/games', '/games/', '/games/:gameId', '/games/:gameId/'], (req, res, next) => {
     if (req.params.gameId && /\./.test(req.params.gameId)) return next();
     return res.sendFile(path.join(buildDir, 'games', 'index.html'));

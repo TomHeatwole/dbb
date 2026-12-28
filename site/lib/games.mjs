@@ -1,5 +1,5 @@
 /**
- * Party-game rooms for /games (Herd).
+ * Party-game rooms for /games (Herd, Ransom).
  * Combined onto /api/auth via ?games=1 so Hobby stays under the function cap.
  *
  * GET  /api/games?code=ABCD&token=...&afterMoo=0
@@ -7,7 +7,7 @@
  * POST /api/games { action: 'create'|'join'|'leave'|'boot'|'peek'|'claim'|'start'|...
  *   |'skip'|'veto'|'vetoResolve'|'dispute'|'override'|'manualJudge'|'nextQuestion'|'resume'|'cancel'|'exitTest'
  *   |'requestLateJoin'|'lateJoinStatus'|'cancelLateJoin'|'approveLateJoin'|'denyLateJoin'
- *   |'editScores'|'editRound'|'setOptions'|'setCowLook'|'chat'|'createTest', ... }
+ *   |'editScores'|'editRound'|'setOptions'|'setCowLook'|'chat'|'createTest'|'streamHost', ... }
  */
 
 import crypto from 'node:crypto';
@@ -33,12 +33,30 @@ import {
   scoreRound,
   WIN_SCORE,
 } from './herdScore.mjs';
+import {
+  RANSOM_MIN_PLAYERS,
+  advancePhase,
+  allNotesIn,
+  allVotesIn,
+  matchupVoters,
+  normalizeNote,
+  noteIsSubmitted,
+  openRansomVote,
+  publicRansomView,
+  randomRansomLook,
+  ransomLookFromBody,
+  ransomLookFromRow,
+  startRansomRound,
+  tickBots as tickRansomBots,
+  tickDeadlines as tickRansomDeadlines,
+} from './ransomGame.mjs';
 
 const TARGET_SCORE_MIN = 3;
 const TARGET_SCORE_MAX = 20;
 
 const GAMES = {
   herd: { id: 'herd', hostIsPlayer: true },
+  ransom: { id: 'ransom', hostIsPlayer: false },
 };
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const CODE_LEN = 4;
@@ -251,6 +269,7 @@ async function ensureSchema(sql) {
     )
   `;
   await sql`ALTER TABLE party_rooms ADD COLUMN IF NOT EXISTS game_state JSONB`;
+  await sql`ALTER TABLE party_rooms ADD COLUMN IF NOT EXISTS stream_tokens JSONB NOT NULL DEFAULT '[]'::jsonb`;
   await sql`
     CREATE TABLE IF NOT EXISTS party_players (
       id           TEXT PRIMARY KEY,
@@ -335,7 +354,7 @@ async function prune(sql) {
 
 async function loadRoom(sql, code) {
   const rooms = await sql`
-    SELECT code, game_id, host_token, status, game_state, created_at, updated_at
+    SELECT code, game_id, host_token, status, game_state, stream_tokens, created_at, updated_at
     FROM party_rooms
     WHERE code = ${code}
     LIMIT 1
@@ -542,7 +561,8 @@ function publicPlayers(players, extras = {}) {
     madCow: Boolean(p.is_pink),
     isHost: Boolean(hostPlayerId && p.id === hostPlayerId),
     isBot: Boolean(p.is_bot),
-    cowLook: cowLookFromRow(p),
+    cowLook: extras.gameId === 'ransom' ? ransomLookFromRow(p) : cowLookFromRow(p),
+    look: extras.gameId === 'ransom' ? ransomLookFromRow(p) : undefined,
     answered: answered.has(p.id),
     answer: reveal
       ? (reveal.answers?.[p.id] || '')
@@ -565,6 +585,7 @@ function publicRoom(room, players, extras = {}) {
       hostPlayerId: extras.hostPlayerId || null,
       reveal: phase === 'reveal' || phase === 'finished' ? game?.reveal : null,
       judgingAnswers: phase === 'judging' ? extras.judgingAnswers : null,
+      gameId: room.game_id,
     }),
     promptCount: PROMPTS.length,
     history: publicHistory(game?.history),
@@ -574,9 +595,14 @@ function publicRoom(room, players, extras = {}) {
     targetScore: targetScoreFromGame(game, room),
     testMode: Boolean(game?.testMode),
     botHost: Boolean(game?.botHost),
+    hostIsPlayer: Boolean(extras.hostPlayerId),
     answerTimerSec: answerTimerSecFromOptions(game?.options),
     ...extras.public,
   };
+
+  if (room.game_id === 'ransom') {
+    Object.assign(payload, extras.ransom || {});
+  }
 
   if (game && room.status !== 'lobby') {
     payload.round = game.round;
@@ -604,6 +630,20 @@ async function answeredIdsFor(sql, room) {
   return new Set(rows.map((row) => row.player_id));
 }
 
+function streamTokensFrom(room) {
+  const raw = room?.stream_tokens;
+  if (Array.isArray(raw)) return raw.map((token) => String(token || '')).filter(Boolean);
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.map((token) => String(token || '')).filter(Boolean) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 async function identify(sql, room, token) {
   if (!token) return { role: 'guest', you: null, player: null };
   if (token === room.host_token) {
@@ -616,7 +656,10 @@ async function identify(sql, room, token) {
     const you = hostPlayers[0]
       ? { id: hostPlayers[0].id, name: hostPlayers[0].name }
       : null;
-    return { role: 'host', you, player: hostPlayers[0] || null };
+    return { role: 'host', you, player: hostPlayers[0] || null, streamHost: false };
+  }
+  if (streamTokensFrom(room).includes(token)) {
+    return { role: 'host', you: null, player: null, streamHost: true };
   }
   const rows = await sql`
     SELECT id, name, score, is_pink
@@ -1279,31 +1322,39 @@ async function resolveWinnerIfPastGoal(sql, room, players) {
 
 async function snapshot(sql, room, token, afterMoo) {
   let current = room;
-  current = await replaceStalePrompt(sql, current);
   let players = await loadPlayers(sql, current.code);
-  try {
-    current = await tickTestBots(sql, current, players) || current;
-  } catch (e) {
-    console.error('Herd test bots error:', e?.message || e);
-  }
-  players = await loadPlayers(sql, current.code);
-  current = await autofillAnswersAtDeadline(sql, current, players);
-  players = await loadPlayers(sql, current.code);
-  current = await judgeIfReady(sql, current, players);
-  players = await loadPlayers(sql, current.code);
-  current = await finishRevealIfDue(sql, current, players);
-  players = await loadPlayers(sql, current.code);
-  try {
-    current = await tickTestBots(sql, current, players) || current;
-  } catch (e) {
-    console.error('Herd test bots error:', e?.message || e);
-  }
-  players = await loadPlayers(sql, current.code);
+  if (current.game_id === 'herd') {
+    current = await replaceStalePrompt(sql, current);
+    players = await loadPlayers(sql, current.code);
+    try {
+      current = await tickTestBots(sql, current, players) || current;
+    } catch (e) {
+      console.error('Herd test bots error:', e?.message || e);
+    }
+    players = await loadPlayers(sql, current.code);
+    current = await autofillAnswersAtDeadline(sql, current, players);
+    players = await loadPlayers(sql, current.code);
+    current = await judgeIfReady(sql, current, players);
+    players = await loadPlayers(sql, current.code);
+    current = await finishRevealIfDue(sql, current, players);
+    players = await loadPlayers(sql, current.code);
+    try {
+      current = await tickTestBots(sql, current, players) || current;
+    } catch (e) {
+      console.error('Herd test bots error:', e?.message || e);
+    }
+    players = await loadPlayers(sql, current.code);
 
-  current = await resolveWinnerIfPastGoal(sql, current, players);
-  players = await loadPlayers(sql, current.code);
-  current = await finishRevealIfDue(sql, current, players);
-  players = await loadPlayers(sql, current.code);
+    current = await resolveWinnerIfPastGoal(sql, current, players);
+    players = await loadPlayers(sql, current.code);
+    current = await finishRevealIfDue(sql, current, players);
+    players = await loadPlayers(sql, current.code);
+  }
+
+  if (current.game_id === 'ransom') {
+    current = await tickRansomRoom(sql, current, players);
+    players = await loadPlayers(sql, current.code);
+  }
 
   const ident = await identify(sql, current, token);
   await heartbeat(sql, ident.player?.id);
@@ -1358,6 +1409,7 @@ async function snapshot(sql, room, token, afterMoo) {
       hostPlayerId,
       public: {
         role: ident.role,
+        streamHost: Boolean(ident.streamHost),
         you: ident.you
           ? {
             ...ident.you,
@@ -1387,6 +1439,9 @@ async function snapshot(sql, room, token, afterMoo) {
           body: row.body,
         })),
       },
+      ransom: current.game_id === 'ransom'
+        ? publicRansomView(game, ident, players)
+        : null,
     }),
   };
 }
@@ -1398,7 +1453,11 @@ async function handleCreate(req, res, sql) {
   if (!game) return json(res, 400, { error: 'Unknown game' });
 
   const hostName = normalizeName(body.name);
-  if (game.hostIsPlayer && hostName.length < 1) {
+  const playFromThisDevice = body.playFromThisDevice === true
+    || body.playFromThisDevice === 'true'
+    || body.playFromThisDevice === 1;
+  const hostPlays = Boolean(game.hostIsPlayer || playFromThisDevice);
+  if (hostPlays && hostName.length < 1) {
     return json(res, 400, { error: 'Pick a name' });
   }
 
@@ -1421,9 +1480,9 @@ async function handleCreate(req, res, sql) {
     VALUES (${code}, ${gameId}, ${hostToken}, 'lobby')
   `;
 
-  if (game.hostIsPlayer) {
+  if (hostPlays) {
     const id = crypto.randomUUID();
-    const cowLook = cowLookFromBody(body);
+    const cowLook = gameId === 'ransom' ? ransomLookFromBody(body) : cowLookFromBody(body);
     await sql`
       INSERT INTO party_players (id, room_code, name, player_token, cow_look)
       VALUES (${id}, ${code}, ${hostName}, ${hostToken}, ${JSON.stringify(cowLook)}::jsonb)
@@ -1432,6 +1491,7 @@ async function handleCreate(req, res, sql) {
 
   const targetScore = clampTargetScore(body.targetScore);
   await saveRoomState(sql, code, 'lobby', {
+    hostPlays,
     options: { targetScore, answerTimerSec: 0 },
   });
 
@@ -1453,14 +1513,14 @@ async function handleJoin(req, res, sql) {
   if (room.status !== 'lobby') return json(res, 409, { error: 'That game already started' });
 
   const players = await loadPlayers(sql, code);
-  if (players.length >= MAX_PLAYERS) return json(res, 409, { error: 'This herd is full' });
+  if (players.length >= MAX_PLAYERS) return json(res, 409, { error: 'This room is full' });
 
   const taken = players.some((p) => p.name.toLowerCase() === name.toLowerCase());
-  if (taken) return json(res, 409, { error: 'That name is already in this herd' });
+  if (taken) return json(res, 409, { error: 'That name is already in this room' });
 
   const id = crypto.randomUUID();
   const playerToken = randomToken();
-  const cowLook = cowLookFromBody(body);
+  const cowLook = room.game_id === 'ransom' ? ransomLookFromBody(body) : cowLookFromBody(body);
   try {
     await sql`
       INSERT INTO party_players (id, room_code, name, player_token, cow_look)
@@ -1469,7 +1529,7 @@ async function handleJoin(req, res, sql) {
   } catch (e) {
     const msg = String(e?.message || '');
     if (/unique|duplicate/i.test(msg)) {
-      return json(res, 409, { error: 'That name is already in this herd' });
+      return json(res, 409, { error: 'That name is already in this room' });
     }
     throw e;
   }
@@ -1479,21 +1539,227 @@ async function handleJoin(req, res, sql) {
   return json(res, 200, { ...snap, playerToken, playerId: id });
 }
 
-async function handleCreateTest(req, res, sql) {
-  const admin = await herdAdminUser(req);
-  if (!admin) return json(res, 403, { error: 'Test Mode is admin only' });
+async function handleStreamHost(req, res, sql) {
+  const body = readBody(req);
+  const code = normalizeCode(body.code);
+  if (code.length !== CODE_LEN) return json(res, 400, { error: 'Enter a 4-letter room code' });
 
+  await prune(sql);
+  const room = await loadRoom(sql, code);
+  if (!room) return json(res, 404, { error: 'No room with that code' });
+  if (room.game_id !== 'ransom') return json(res, 400, { error: 'Stream TV Host is only for Ransom' });
+
+  const tokens = streamTokensFrom(room);
+  if (tokens.length >= 6) return json(res, 409, { error: 'Too many TV streams already' });
+  const streamToken = randomToken();
+  tokens.push(streamToken);
+  await sql`
+    UPDATE party_rooms
+    SET stream_tokens = ${JSON.stringify(tokens)}::jsonb, updated_at = now()
+    WHERE code = ${code}
+  `;
+  const nextRoom = await loadRoom(sql, code);
+  const snap = await snapshot(sql, nextRoom, streamToken, 0);
+  return json(res, 200, { ...snap, hostToken: streamToken, streamHost: true });
+}
+
+async function applyRansomDelta(sql, players, delta) {
+  if (!delta) return;
+  for (const player of players) {
+    const add = Number(delta[player.id] || 0);
+    if (!add) continue;
+    await sql`
+      UPDATE party_players
+      SET score = ${Number(player.score || 0) + add}
+      WHERE id = ${player.id}
+    `;
+  }
+}
+
+async function tickRansomRoom(sql, room, players) {
+  let current = room;
+  let game = parseState(current);
+  if (!game || current.status === 'lobby') {
+    if (game?.testMode && game.botHost && current.status === 'lobby' && players.length >= RANSOM_MIN_PLAYERS) {
+      const created = current.created_at instanceof Date
+        ? current.created_at.getTime()
+        : Date.parse(current.created_at);
+      if (!Number.isFinite(created) || Date.now() >= created + 1800) {
+        if (await claimStatus(sql, current.code, 'lobby', 'writing')) {
+          const hostPlayerId = await hostPlayerIdFor(sql, current);
+          await saveRoomState(sql, current.code, 'writing', startRansomRound(players, {
+            ...game,
+            tvRead: !hostPlayerId,
+          }));
+        }
+      }
+      return loadRoom(sql, current.code);
+    }
+    return current;
+  }
+
+  if (game.testMode) {
+    await sql`
+      UPDATE party_players
+      SET last_seen_at = now()
+      WHERE room_code = ${current.code} AND COALESCE(is_bot, false) = true
+    `;
+    const botNext = tickRansomBots(game, players);
+    if (botNext !== game) {
+      await saveRoomState(sql, current.code, botNext.phase, botNext);
+      current = await loadRoom(sql, current.code);
+      game = parseState(current);
+    }
+  }
+
+  const ids = players.map((p) => p.id);
+  if (game.phase === 'writing' && allNotesIn(game, ids)) {
+    const advanced = advancePhase(game, players);
+    await saveRoomState(sql, current.code, advanced.phase, advanced);
+    current = await loadRoom(sql, current.code);
+    game = parseState(current);
+  } else if (game.phase === 'voting' && allVotesIn(game, ids)) {
+    const advanced = advancePhase(game, players);
+    await applyRansomDelta(sql, players, advanced.pendingDelta);
+    advanced.pendingDelta = null;
+    await saveRoomState(sql, current.code, advanced.phase, advanced);
+    current = await loadRoom(sql, current.code);
+    game = parseState(current);
+    players = await loadPlayers(sql, current.code);
+  }
+
+  const timed = tickRansomDeadlines(game, players);
+  if (timed !== game) {
+    if (timed.phase === 'reveal' && timed.pendingDelta) {
+      await applyRansomDelta(sql, players, timed.pendingDelta);
+      timed.pendingDelta = null;
+    }
+    await saveRoomState(sql, current.code, timed.phase === 'finished' ? 'finished' : timed.phase, timed);
+    current = await loadRoom(sql, current.code);
+  }
+  return current;
+}
+
+async function handleSubmitNote(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.room.game_id !== 'ransom') return json(res, 400, { error: 'That is not a Ransom room' });
+  if (!gate.ident.player) return json(res, 403, { error: 'Only players can submit a note' });
+  const game = parseState(gate.room);
+  if (!game || game.phase !== 'writing') return json(res, 409, { error: 'Not writing right now' });
+  const match = (game.matchups || []).find((row) => row.id === body.matchupId);
+  if (!match || !(match.playerIds || []).includes(gate.ident.player.id)) {
+    return json(res, 403, { error: 'That prompt is not yours' });
+  }
+  match.notes = { ...(match.notes || {}), [gate.ident.player.id]: normalizeNote(body.note, match) };
+  await saveRoomState(sql, gate.code, 'writing', game);
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleSaveNote(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.room.game_id !== 'ransom') return json(res, 400, { error: 'That is not a Ransom room' });
+  if (!gate.ident.player) return json(res, 403, { error: 'Only players can save a note' });
+  const game = parseState(gate.room);
+  if (!game || game.phase !== 'writing') return json(res, 409, { error: 'Not writing right now' });
+  const match = (game.matchups || []).find((row) => row.id === body.matchupId);
+  if (!match || !(match.playerIds || []).includes(gate.ident.player.id)) {
+    return json(res, 403, { error: 'That prompt is not yours' });
+  }
+  if (noteIsSubmitted(match.notes?.[gate.ident.player.id])) {
+    return json(res, 409, { error: 'That note is already in' });
+  }
+  match.notes = {
+    ...(match.notes || {}),
+    [gate.ident.player.id]: normalizeNote(body.note, match, { draft: true }),
+  };
+  await saveRoomState(sql, gate.code, 'writing', game);
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleVoteNote(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.room.game_id !== 'ransom') return json(res, 400, { error: 'That is not a Ransom room' });
+  if (!gate.ident.player) return json(res, 403, { error: 'Only players can vote' });
+  const game = parseState(gate.room);
+  if (!game || game.phase !== 'voting') return json(res, 409, { error: 'Not voting right now' });
+  if (!game.voteOpen) return json(res, 409, { error: 'Wait for the TV to finish reading' });
+  const match = game.matchups?.[game.voteIndex];
+  const players = await loadPlayers(sql, gate.code);
+  if (!match || !matchupVoters(match, players.map((p) => p.id)).includes(gate.ident.player.id)) {
+    return json(res, 403, { error: 'You sat this matchup out' });
+  }
+  const choice = String(body.choiceId || '');
+  if (!(match.playerIds || []).includes(choice)) {
+    return json(res, 400, { error: 'Pick one of the notes' });
+  }
+  match.votes = { ...(match.votes || {}), [gate.ident.player.id]: choice };
+  await saveRoomState(sql, gate.code, 'voting', game);
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleRansomNext(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can skip ahead' });
+  if (gate.room.game_id !== 'ransom') return json(res, 400, { error: 'That is not a Ransom room' });
+  const game = parseState(gate.room);
+  const players = await loadPlayers(sql, gate.code);
+  if (!game || game.phase === 'lobby') return json(res, 409, { error: 'Nothing to skip' });
+  const advanced = advancePhase(game, players, { timedOut: true });
+  if (advanced.phase === 'reveal' && advanced.pendingDelta) {
+    await applyRansomDelta(sql, players, advanced.pendingDelta);
+    advanced.pendingDelta = null;
+  }
+  await saveRoomState(sql, gate.code, advanced.phase === 'finished' ? 'finished' : advanced.phase, advanced);
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleRansomVoteOpen(req, res, sql) {
+  const body = readBody(req);
+  const gate = await requireMember(sql, body);
+  if (gate.error) return json(res, gate.status, { error: gate.error });
+  if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can open voting' });
+  if (gate.room.game_id !== 'ransom') return json(res, 400, { error: 'That is not a Ransom room' });
+  const game = parseState(gate.room);
+  if (!game || game.phase !== 'voting') return json(res, 409, { error: 'Not voting right now' });
+  const opened = openRansomVote(game);
+  if (opened !== game) await saveRoomState(sql, gate.code, 'voting', opened);
+  const room = await loadRoom(sql, gate.code);
+  return json(res, 200, await snapshot(sql, room, gate.token, 0));
+}
+
+async function handleCreateTest(req, res, sql) {
   const body = readBody(req);
   const gameId = String(body.gameId || 'herd');
   const game = GAMES[gameId];
   if (!game) return json(res, 400, { error: 'Unknown game' });
+  if (game.id !== 'herd' && game.id !== 'ransom') {
+    return json(res, 400, { error: 'Test Mode is not ready for that game' });
+  }
+  if (game.id !== 'ransom') {
+    const admin = await herdAdminUser(req);
+    if (!admin) return json(res, 403, { error: 'Test Mode is admin only' });
+  }
 
-  const name = normalizeName(body.name);
+  const tvHost = game.id === 'ransom' && (body.tvHost === true || body.tvHost === 'true' || body.tvHost === 1);
+  const name = normalizeName(body.name) || (tvHost ? 'TV' : '');
   if (name.length < 1) return json(res, 400, { error: 'Pick a name' });
 
-  const playAsHost = body.playAsHost !== false && body.playAsHost !== 'false' && body.playAsHost !== 0;
-  const maxBots = MAX_PLAYERS - 1;
-  const botCount = Math.min(maxBots, Math.max(2, Math.round(Number(body.botCount) || 2)));
+  const playAsHost = !tvHost && body.playAsHost !== false && body.playAsHost !== 'false' && body.playAsHost !== 0;
+  const maxBots = tvHost ? MAX_PLAYERS : MAX_PLAYERS - 1;
+  const minBots = tvHost ? 3 : 2;
+  const botCount = Math.min(maxBots, Math.max(minBots, Math.round(Number(body.botCount) || minBots)));
 
   await prune(sql);
 
@@ -1509,14 +1775,14 @@ async function handleCreateTest(req, res, sql) {
   if (!code) return json(res, 503, { error: 'Could not open a room. Try again.' });
 
   const hostToken = randomToken();
-  const humanToken = playAsHost ? hostToken : randomToken();
+  const humanToken = playAsHost || tvHost ? hostToken : randomToken();
   await sql`
     INSERT INTO party_rooms (code, game_id, host_token, status)
     VALUES (${code}, ${gameId}, ${hostToken}, 'lobby')
   `;
 
   const botNames = pickBotNames(botCount, [name]);
-  const cowLook = cowLookFromBody(body);
+  const cowLook = game.id === 'ransom' ? ransomLookFromBody(body) : cowLookFromBody(body);
 
   if (playAsHost) {
     const id = crypto.randomUUID();
@@ -1530,7 +1796,7 @@ async function handleCreateTest(req, res, sql) {
   for (let i = 0; i < botNames.length; i += 1) {
     const id = crypto.randomUUID();
     const token = randomToken();
-    const look = randomBotLook();
+    const look = game.id === 'ransom' ? randomRansomLook() : randomBotLook();
     if (i === 0) firstBotId = id;
     await sql`
       INSERT INTO party_players (id, room_code, name, player_token, cow_look, is_bot)
@@ -1538,7 +1804,7 @@ async function handleCreateTest(req, res, sql) {
     `;
   }
 
-  if (!playAsHost && firstBotId) {
+  if (!playAsHost && firstBotId && game.id !== 'ransom') {
     await sql`
       UPDATE party_players
       SET player_token = ${hostToken}
@@ -1546,7 +1812,7 @@ async function handleCreateTest(req, res, sql) {
     `;
   }
 
-  if (!playAsHost) {
+  if (!playAsHost && !tvHost) {
     const id = crypto.randomUUID();
     await sql`
       INSERT INTO party_players (id, room_code, name, player_token, cow_look, is_bot)
@@ -1556,14 +1822,15 @@ async function handleCreateTest(req, res, sql) {
 
   const targetScore = clampTargetScore(body.targetScore);
   await saveRoomState(sql, code, 'lobby', {
+    hostPlays: game.id === 'ransom' ? playAsHost : true,
     options: { targetScore, answerTimerSec: 0 },
     testMode: true,
-    botHost: !playAsHost,
+    botHost: tvHost || !playAsHost,
   });
 
   const room = await loadRoom(sql, code);
   const snap = await snapshot(sql, room, humanToken, 0);
-  if (playAsHost) return json(res, 200, { ...snap, hostToken: humanToken });
+  if (playAsHost || tvHost) return json(res, 200, { ...snap, hostToken: humanToken });
   return json(res, 200, { ...snap, playerToken: humanToken });
 }
 
@@ -1722,6 +1989,16 @@ async function handleLeave(req, res, sql) {
     return json(res, 200, { ok: true });
   }
 
+  const streamTokens = streamTokensFrom(room);
+  if (streamTokens.includes(token)) {
+    await sql`
+      UPDATE party_rooms
+      SET stream_tokens = ${JSON.stringify(streamTokens.filter((item) => item !== token))}::jsonb
+      WHERE code = ${code}
+    `;
+    return json(res, 200, { ok: true });
+  }
+
   await sql`
     DELETE FROM party_players
     WHERE room_code = ${code} AND player_token = ${token}
@@ -1760,13 +2037,21 @@ async function handleSetCowLook(req, res, sql) {
   const gate = await requireMember(sql, body);
   if (gate.error) return json(res, gate.status, { error: gate.error });
   if (!gate.ident.player) {
-    return json(res, 403, { error: 'Join the herd to customize your cow' });
+    return json(res, 403, {
+      error: gate.room.game_id === 'ransom'
+        ? 'Join the room to customize your disguise'
+        : 'Join the herd to customize your cow',
+    });
   }
   if (gate.room.status !== 'lobby') {
-    return json(res, 409, { error: 'Customize your cow in the lobby before the game starts' });
+    return json(res, 409, {
+      error: gate.room.game_id === 'ransom'
+        ? 'Customize your disguise in the lobby before the game starts'
+        : 'Customize your cow in the lobby before the game starts',
+    });
   }
 
-  const cowLook = cowLookFromBody(body);
+  const cowLook = gate.room.game_id === 'ransom' ? ransomLookFromBody(body) : cowLookFromBody(body);
   await sql`
     UPDATE party_players
     SET cow_look = ${JSON.stringify(cowLook)}::jsonb
@@ -1783,8 +2068,26 @@ async function handleStart(req, res, sql) {
   if (gate.error) return json(res, gate.status, { error: gate.error });
   if (gate.ident.role !== 'host') return json(res, 403, { error: 'Only the host can start' });
   if (gate.room.status !== 'lobby') return json(res, 409, { error: 'Already started' });
-
   const players = await loadPlayers(sql, gate.code);
+  if (gate.room.game_id === 'ransom') {
+    if (players.length < RANSOM_MIN_PLAYERS) {
+      return json(res, 400, { error: 'Need at least 3 players to start' });
+    }
+    if (!(await claimStatus(sql, gate.code, 'lobby', 'writing'))) {
+      return json(res, 409, { error: 'Already started' });
+    }
+    const prev = parseState(gate.room) || {};
+    await saveRoomState(sql, gate.code, 'writing', startRansomRound(players, {
+      ...prev,
+      tvRead: !gate.ident.player,
+    }));
+    const started = await loadRoom(sql, gate.code);
+    return json(res, 200, await snapshot(sql, started, gate.token, 0));
+  }
+  if (gate.room.game_id !== 'herd') {
+    return json(res, 409, { error: 'That game cannot start yet' });
+  }
+
   if (players.length < MIN_PLAYERS) {
     return json(res, 400, { error: 'Need at least 3 cows to start' });
   }
@@ -1904,6 +2207,7 @@ async function resetToLobby(sql, code) {
   await sql`DELETE FROM party_moos WHERE room_code = ${code}`;
   const prevGame = parseState(room);
   await saveRoomState(sql, code, 'lobby', {
+    hostPlays: Boolean(prevGame?.hostPlays),
     options: {
       targetScore,
       answerTimerSec: answerTimerSecFromOptions(prevGame?.options),
@@ -2608,6 +2912,7 @@ export default async function gamesHandler(req, res) {
       if (action === 'create') return await handleCreate(req, res, sql);
       if (action === 'createTest') return await handleCreateTest(req, res, sql);
       if (action === 'join') return await handleJoin(req, res, sql);
+      if (action === 'streamHost') return await handleStreamHost(req, res, sql);
       if (action === 'leave') return await handleLeave(req, res, sql);
       if (action === 'boot') return await handleBoot(req, res, sql);
       if (action === 'peek') return await handlePeek(req, res, sql);
@@ -2636,6 +2941,11 @@ export default async function gamesHandler(req, res) {
       if (action === 'setOptions') return await handleSetOptions(req, res, sql);
       if (action === 'setCowLook') return await handleSetCowLook(req, res, sql);
       if (action === 'chat') return await handleChat(req, res, sql);
+      if (action === 'submitNote') return await handleSubmitNote(req, res, sql);
+      if (action === 'saveNote') return await handleSaveNote(req, res, sql);
+      if (action === 'voteNote') return await handleVoteNote(req, res, sql);
+      if (action === 'ransomNext') return await handleRansomNext(req, res, sql);
+      if (action === 'ransomVoteOpen') return await handleRansomVoteOpen(req, res, sql);
       return json(res, 400, { error: 'Unknown action' });
     }
     return json(res, 405, { error: 'Method not allowed' });

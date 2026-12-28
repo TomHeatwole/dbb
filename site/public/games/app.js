@@ -8,6 +8,12 @@
       blurb: 'Herd mentality wins.',
       hostIsPlayer: true,
     },
+    {
+      id: 'ransom',
+      name: 'Ransom',
+      blurb: 'Host on the TV. Play from your phone.',
+      hostIsPlayer: false,
+    },
   ];
 
   const app = document.getElementById('app');
@@ -58,10 +64,25 @@
     lateJoinPending: false,
     lateJoinRequestId: '',
     cowLook: { color: 0, hair: 0, glasses: 0 },
+    ransomLook: { mask: 0, color: 0, outfit: 0 },
     testAccess: false,
     testOpen: false,
     testAsHost: true,
+    testAsTv: false,
     testBotCount: 3,
+    playFromDevice: false,
+    playFromDeviceOpen: false,
+    deviceTipOpen: false,
+    ransomDraft: null,
+    ransomSelectedId: '',
+    ransomFilter: '',
+    ransomHostPage: '',
+    ransomHostMatchId: '',
+    ransomRevealTick: 0,
+    ransomTvPulse: '',
+    streamHost: false,
+    _ransomDrag: null,
+    _ransomDragMoved: false,
     _herdKey: '',
     _revealFrame: '',
     _answerEpoch: -1,
@@ -69,6 +90,7 @@
     _hasAnsweredThisRound: false,
   };
 
+  let ransomShowToken = 0;
   let pollTimer = null;
   let lateJoinPollTimer = null;
   let answerTimerInterval = null;
@@ -84,6 +106,10 @@
   const MOO_VARIANT_COUNT = 20;
   const MOO_LONG_VARIANTS = [0, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19];
   let pendingChatBubbles = [];
+  let ransomTheme = null;
+  let ransomRevealTimer = null;
+  let ransomTvPulseTimer = 0;
+  let ransomRevealSfx = { matchId: '', a: 0, b: 0, settled: false };
   let mooBag = [];
   let mooBagLong = null;
   let lastMooVariant = -1;
@@ -94,6 +120,267 @@
 
   function currentGame() {
     return gameById(state.gameId) || gameById(state.room?.gameId) || GAMES[0];
+  }
+
+  function isHerd() {
+    return currentGame()?.id === 'herd';
+  }
+
+  function isRansom() {
+    return currentGame()?.id === 'ransom';
+  }
+
+  function ransomMark() {
+    return `
+      <svg class="ransom-mark" viewBox="0 0 84 84" aria-hidden="true">
+        <rect x="8" y="14" width="68" height="56" rx="8" fill="#f4e4c4" stroke="#1b1410" stroke-width="4"/>
+        <path d="M18 30h48M18 42h36M18 54h42" stroke="#1b1410" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="62" cy="54" r="10" fill="#c81e1e" stroke="#1b1410" stroke-width="3"/>
+        <path d="M58 54h8M62 50v8" stroke="#f4e4c4" stroke-width="2.4" stroke-linecap="round"/>
+      </svg>
+    `;
+  }
+
+  const RANSOM_MASK_COUNT = 6;
+  const RANSOM_COLOR_COUNT = 5;
+  const RANSOM_OUTFIT_COUNT = 4;
+  const RANSOM_MASK_LABELS = ['Ski mask', 'Tube sock', 'Paper bag', 'Pantyhose', 'Bandana', 'Hockey mask'];
+  const RANSOM_COLOR_LABELS = ['Black', 'Olive', 'Burgundy', 'Navy', 'Cream'];
+  const RANSOM_OUTFIT_LABELS = ['Stripes', 'Hoodie', 'Turtleneck', 'Leather'];
+  const RANSOM_COLORS = [
+    { fill: '#1c1c1c', shade: '#0b0b0b' },
+    { fill: '#4a5a32', shade: '#2d381e' },
+    { fill: '#7a1f2b', shade: '#4a121a' },
+    { fill: '#1e3358', shade: '#101c33' },
+    { fill: '#e6d3a8', shade: '#c2ae82' },
+  ];
+
+  function defaultRansomLook() {
+    return { mask: 0, color: 0, outfit: 0 };
+  }
+
+  function normalizeRansomLook(look) {
+    const raw = look && typeof look === 'object' ? look : {};
+    const clamp = (value, count) => {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return 0;
+      return ((Math.floor(n) % count) + count) % count;
+    };
+    return {
+      mask: clamp(raw.mask, RANSOM_MASK_COUNT),
+      color: clamp(raw.color, RANSOM_COLOR_COUNT),
+      outfit: clamp(raw.outfit, RANSOM_OUTFIT_COUNT),
+    };
+  }
+
+  function loadStoredRansomLook() {
+    try {
+      const raw = localStorage.getItem('ransom-look');
+      if (raw) return normalizeRansomLook(JSON.parse(raw));
+    } catch {
+      // ignore
+    }
+    return defaultRansomLook();
+  }
+
+  function persistRansomLook() {
+    try {
+      localStorage.setItem('ransom-look', JSON.stringify(normalizeRansomLook(state.ransomLook)));
+    } catch {
+      // ignore
+    }
+  }
+
+  function ransomLookKey(look) {
+    const n = normalizeRansomLook(look);
+    return `${n.mask}.${n.color}.${n.outfit}`;
+  }
+
+  function ransomLookLabel(axis) {
+    const look = normalizeRansomLook(state.ransomLook);
+    if (axis === 'mask') return RANSOM_MASK_LABELS[look.mask];
+    if (axis === 'color') return RANSOM_COLOR_LABELS[look.color];
+    return RANSOM_OUTFIT_LABELS[look.outfit];
+  }
+
+  function playerRansomLook(player) {
+    return normalizeRansomLook(player?.look || player?.cowLook);
+  }
+
+  function inRansomLobbyScreen() {
+    return Boolean(isRansom() && state.room && (state.screen === 'host' || state.screen === 'player') && state.room.phase === 'lobby');
+  }
+
+  async function syncRansomLookToServer() {
+    if (!inRansomLobbyScreen() || !state.token || !state.room?.code || !state.room?.you?.id) return;
+    try {
+      const data = await api('POST', {
+        action: 'setCowLook',
+        code: state.room.code,
+        token: state.token,
+        look: normalizeRansomLook(state.ransomLook),
+      });
+      applyRoom(data.room);
+    } catch (e) {
+      setToast(e.message);
+    }
+  }
+
+  function cycleRansomLook(axis, dir) {
+    const counts = { mask: RANSOM_MASK_COUNT, color: RANSOM_COLOR_COUNT, outfit: RANSOM_OUTFIT_COUNT };
+    const n = counts[axis];
+    if (!n) return;
+    const look = normalizeRansomLook(state.ransomLook);
+    look[axis] = (look[axis] + dir + n) % n;
+    state.ransomLook = look;
+    persistRansomLook();
+    render();
+    if (inRansomLobbyScreen()) syncRansomLookToServer();
+  }
+
+  function ransomOutfitSvg(outfit, color) {
+    if (outfit === 1) {
+      return `
+        <path d="M16 58 Q18 46 40 44 Q62 46 64 58 L64 78 L16 78 Z" fill="${color.fill}" stroke="#1b1410" stroke-width="2.4"/>
+        <path d="M28 46 Q40 54 52 46" fill="none" stroke="${color.shade}" stroke-width="3"/>
+      `;
+    }
+    if (outfit === 2) {
+      return `
+        <path d="M18 58 Q20 48 40 46 Q60 48 62 58 L62 78 L18 78 Z" fill="#2a2420" stroke="#1b1410" stroke-width="2.4"/>
+        <rect x="30" y="44" width="20" height="10" rx="4" fill="#3a332e" stroke="#1b1410" stroke-width="2"/>
+      `;
+    }
+    if (outfit === 3) {
+      return `
+        <path d="M16 58 Q18 46 40 44 Q62 46 64 58 L64 78 L16 78 Z" fill="#2b211c" stroke="#1b1410" stroke-width="2.4"/>
+        <path d="M40 48 L40 78" stroke="#c9a36a" stroke-width="2"/>
+        <path d="M22 52 L30 60 M58 52 L50 60" stroke="#1b1410" stroke-width="2"/>
+      `;
+    }
+    return `
+      <path d="M16 58 Q18 46 40 44 Q62 46 64 58 L64 78 L16 78 Z" fill="#f4f0e6" stroke="#1b1410" stroke-width="2.4"/>
+      <path d="M18 54h44M18 60h44M18 66h44M18 72h44" stroke="#1b1410" stroke-width="3"/>
+    `;
+  }
+
+  function ransomMaskSvg(mask, color) {
+    const fill = color.fill;
+    const shade = color.shade;
+    if (mask === 1) {
+      return `
+        <ellipse cx="40" cy="30" rx="18" ry="20" fill="${fill}" stroke="#1b1410" stroke-width="2.4"/>
+        <ellipse cx="54" cy="22" rx="7" ry="5" fill="${shade}" stroke="#1b1410" stroke-width="2"/>
+        <ellipse cx="33" cy="28" rx="3.2" ry="4" fill="#f6ead4"/>
+        <ellipse cx="46" cy="28" rx="3.2" ry="4" fill="#f6ead4"/>
+        <circle cx="33" cy="28.5" r="1.5" fill="#1b1410"/>
+        <circle cx="46" cy="28.5" r="1.5" fill="#1b1410"/>
+      `;
+    }
+    if (mask === 2) {
+      return `
+        <path d="M24 14 H56 L58 48 H22 Z" fill="#c9a36a" stroke="#1b1410" stroke-width="2.4"/>
+        <path d="M24 14 L40 20 L56 14" fill="#b89058" stroke="#1b1410" stroke-width="2"/>
+        <circle cx="33" cy="30" r="3.4" fill="#1b1410"/>
+        <circle cx="47" cy="30" r="3.4" fill="#1b1410"/>
+        <path d="M34 40 Q40 43 46 40" fill="none" stroke="#1b1410" stroke-width="2"/>
+      `;
+    }
+    if (mask === 3) {
+      return `
+        <ellipse cx="40" cy="29" rx="18" ry="21" fill="#c4a07a" stroke="#1b1410" stroke-width="2.4"/>
+        <ellipse cx="40" cy="29" rx="18" ry="21" fill="${fill}" opacity="0.42"/>
+        <path d="M40 9 V50" stroke="#1b1410" stroke-width="1.4" opacity="0.55"/>
+        <path d="M28 14 Q40 8 52 14" fill="none" stroke="#1b1410" stroke-width="2"/>
+        <ellipse cx="48" cy="10" rx="5" ry="3.4" fill="#b08968" stroke="#1b1410" stroke-width="1.6"/>
+        <ellipse cx="33" cy="27" rx="2.4" ry="3" fill="#1b1410" opacity="0.7"/>
+        <ellipse cx="47" cy="27" rx="2.4" ry="3" fill="#1b1410" opacity="0.7"/>
+        <path d="M34 38 Q40 41 46 38" fill="none" stroke="#1b1410" stroke-width="1.6" opacity="0.7"/>
+      `;
+    }
+    if (mask === 4) {
+      return `
+        <ellipse cx="40" cy="26" rx="16" ry="16" fill="#e0b089" stroke="#1b1410" stroke-width="2.2"/>
+        <circle cx="33" cy="23" r="2.1" fill="#1b1410"/>
+        <circle cx="47" cy="23" r="2.1" fill="#1b1410"/>
+        <path d="M22 28 Q40 46 58 28 L57 42 Q40 54 23 42 Z" fill="${fill}" stroke="#1b1410" stroke-width="2.2"/>
+        <path d="M56 32 L66 28 L64 38 Z" fill="${shade}" stroke="#1b1410" stroke-width="1.8"/>
+      `;
+    }
+    if (mask === 5) {
+      return `
+        <ellipse cx="40" cy="30" rx="17" ry="19" fill="#f3f0e6" stroke="#1b1410" stroke-width="2.4"/>
+        <path d="M28 22 H52 M26 30 H54 M28 38 H52" stroke="#1b1410" stroke-width="1.6"/>
+        <circle cx="33" cy="28" r="3" fill="#1b1410"/>
+        <circle cx="47" cy="28" r="3" fill="#1b1410"/>
+        <path d="M34 40 H46" stroke="#1b1410" stroke-width="2"/>
+        <path d="M24 18 Q40 10 56 18" fill="none" stroke="${fill}" stroke-width="3"/>
+      `;
+    }
+    return `
+      <ellipse cx="40" cy="30" rx="18" ry="20" fill="${fill}" stroke="#1b1410" stroke-width="2.4"/>
+      <rect x="27" y="24" width="26" height="8" rx="3" fill="#f6ead4" stroke="#1b1410" stroke-width="1.6"/>
+      <circle cx="33" cy="28" r="1.7" fill="#1b1410"/>
+      <circle cx="47" cy="28" r="1.7" fill="#1b1410"/>
+      <ellipse cx="40" cy="40" rx="5" ry="3" fill="${shade}"/>
+    `;
+  }
+
+  function criminalSvg(look) {
+    const n = normalizeRansomLook(look);
+    const color = RANSOM_COLORS[n.color] || RANSOM_COLORS[0];
+    return `
+      <svg viewBox="0 0 80 80" aria-hidden="true" class="criminal-svg">
+        ${ransomOutfitSvg(n.outfit, color)}
+        <ellipse cx="40" cy="30" rx="16" ry="18" fill="#e0b089" stroke="#1b1410" stroke-width="2.2"/>
+        ${ransomMaskSvg(n.mask, color)}
+      </svg>
+    `;
+  }
+
+  function renderRansomCustomizer({ inLobby = false } = {}) {
+    return `
+      <div class="cow-customizer ransom-customizer">
+        <p class="cow-customizer-title">${inLobby ? 'Your disguise' : 'Pick your disguise'}</p>
+        ${inLobby ? '<p class="lede cow-customizer-note">Change your look anytime before the game starts.</p>' : ''}
+        <div class="cow-preview criminal-preview">${criminalSvg(state.ransomLook)}</div>
+        <div class="cow-option-row">
+          <span class="cow-option-label">Mask</span>
+          <button class="cow-cycle-btn" type="button" data-action="ransom-cycle" data-axis="mask" data-dir="-1" aria-label="Previous mask">‹</button>
+          <span class="cow-option-value">${escapeHtml(ransomLookLabel('mask'))}</span>
+          <button class="cow-cycle-btn" type="button" data-action="ransom-cycle" data-axis="mask" data-dir="1" aria-label="Next mask">›</button>
+        </div>
+        <div class="cow-option-row">
+          <span class="cow-option-label">Color</span>
+          <button class="cow-cycle-btn" type="button" data-action="ransom-cycle" data-axis="color" data-dir="-1" aria-label="Previous color">‹</button>
+          <span class="cow-option-value">${escapeHtml(ransomLookLabel('color'))}</span>
+          <button class="cow-cycle-btn" type="button" data-action="ransom-cycle" data-axis="color" data-dir="1" aria-label="Next color">›</button>
+        </div>
+        <div class="cow-option-row">
+          <span class="cow-option-label">Outfit</span>
+          <button class="cow-cycle-btn" type="button" data-action="ransom-cycle" data-axis="outfit" data-dir="-1" aria-label="Previous outfit">‹</button>
+          <span class="cow-option-value">${escapeHtml(ransomLookLabel('outfit'))}</span>
+          <button class="cow-cycle-btn" type="button" data-action="ransom-cycle" data-axis="outfit" data-dir="1" aria-label="Next outfit">›</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function ransomPortrait(player, sizeClass = '') {
+    return `<span class="ransom-portrait ${sizeClass}">${criminalSvg(playerRansomLook(player))}</span>`;
+  }
+
+  function syncTheme() {
+    const ransom = isRansom() && state.screen !== 'picker';
+    document.body.classList.toggle('theme-ransom', ransom);
+    const game = currentGame();
+    if (state.screen === 'picker' || !game) {
+      document.title = 'Games';
+      return;
+    }
+    document.title = state.room?.code
+      ? `${game.name} · ${state.room.code}`
+      : `Join my game of ${game.name}`;
   }
 
   function youId() {
@@ -226,7 +513,7 @@
   }
 
   function inLobbyScreen() {
-    return Boolean(state.room && (state.screen === 'host' || state.screen === 'player'));
+    return Boolean(isHerd() && state.room && (state.screen === 'host' || state.screen === 'player'));
   }
 
   async function syncCowLookToServer() {
@@ -393,6 +680,50 @@
       if (Ctx) audioCtx = new Ctx();
     }
     if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
+    syncRansomTheme();
+  }
+
+  function ransomThemeWanted() {
+    return Boolean(isRansom() && state.room && (state.role === 'host' || state.streamHost || state.room.streamHost));
+  }
+
+  function stopRansomTheme() {
+    if (!ransomTheme) return;
+    ransomTheme.pause();
+    try { ransomTheme.currentTime = 0; } catch (_) {}
+  }
+
+  function syncRansomTheme() {
+    if (!ransomThemeWanted()) {
+      stopRansomTheme();
+      return;
+    }
+    if (!ransomTheme) {
+      ransomTheme = new Audio('/games/audio/ransom-theme.mp3');
+      ransomTheme.loop = true;
+      ransomTheme.preload = 'auto';
+      ransomTheme.volume = 0.16;
+    }
+    if (ransomTheme.paused) ransomTheme.play().catch(() => {});
+  }
+
+  function stopRansomRevealClock() {
+    if (!ransomRevealTimer) return;
+    clearInterval(ransomRevealTimer);
+    ransomRevealTimer = null;
+  }
+
+  function startRansomRevealClock() {
+    if (ransomRevealTimer) return;
+    ransomRevealTimer = setInterval(() => {
+      if (!isRansom() || state.room?.phase !== 'reveal') {
+        stopRansomRevealClock();
+        return;
+      }
+      state.ransomRevealTick = Math.floor(ransomRevealElapsed() / 80);
+      syncRansomRevealSfx(state.room);
+      render();
+    }, 80);
   }
 
   function tone({ freq = 440, dur = 0.18, type = 'sine', gain = 0.08, slide = 0 }) {
@@ -409,6 +740,110 @@
     amp.connect(audioCtx.destination);
     osc.start(now);
     osc.stop(now + dur + 0.02);
+  }
+
+  function noiseBurst({ dur = 0.07, gain = 0.035 } = {}) {
+    if (!audioCtx) return;
+    const frames = Math.max(1, Math.floor(audioCtx.sampleRate * dur));
+    const buffer = audioCtx.createBuffer(1, frames, audioCtx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < frames; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / frames);
+    const src = audioCtx.createBufferSource();
+    const amp = audioCtx.createGain();
+    src.buffer = buffer;
+    amp.gain.value = gain;
+    src.connect(amp);
+    amp.connect(audioCtx.destination);
+    src.start();
+  }
+
+  function ransomTvCanCue() {
+    return Boolean(isRansom() && state.room && (state.role === 'host' || state.streamHost || state.room.streamHost) && !state.room?.you?.id);
+  }
+
+  function playRansomTvSfx(kind) {
+    if (!ransomTvCanCue()) return;
+    unlockAudio();
+    if (kind === 'join') tone({ freq: 620, dur: 0.08, type: 'triangle', gain: 0.035 });
+    else if (kind === 'start') {
+      tone({ freq: 330, dur: 0.12, type: 'triangle', gain: 0.04, slide: 80 });
+      window.setTimeout(() => tone({ freq: 494, dur: 0.14, type: 'triangle', gain: 0.04 }), 90);
+    } else if (kind === 'submit') {
+      noiseBurst({ dur: 0.06, gain: 0.03 });
+      tone({ freq: 180, dur: 0.09, type: 'sine', gain: 0.045, slide: -40 });
+    } else if (kind === 'vote') {
+      tone({ freq: 740, dur: 0.06, type: 'square', gain: 0.025 });
+      noiseBurst({ dur: 0.04, gain: 0.02 });
+    } else if (kind === 'voteOpen') {
+      tone({ freq: 392, dur: 0.1, type: 'triangle', gain: 0.04 });
+      window.setTimeout(() => tone({ freq: 523, dur: 0.12, type: 'triangle', gain: 0.04 }), 80);
+    } else if (kind === 'stamp') tone({ freq: 540, dur: 0.07, type: 'square', gain: 0.03 });
+    else if (kind === 'winner') {
+      tone({ freq: 523, dur: 0.12, type: 'triangle', gain: 0.045 });
+      window.setTimeout(() => tone({ freq: 784, dur: 0.18, type: 'triangle', gain: 0.045 }), 110);
+    } else if (kind === 'tie') tone({ freq: 440, dur: 0.16, type: 'triangle', gain: 0.04 });
+    else if (kind === 'score') tone({ freq: 294, dur: 0.14, type: 'sine', gain: 0.04, slide: 60 });
+    else if (kind === 'finish') {
+      tone({ freq: 392, dur: 0.12, type: 'triangle', gain: 0.045 });
+      window.setTimeout(() => tone({ freq: 523, dur: 0.12, type: 'triangle', gain: 0.045 }), 100);
+      window.setTimeout(() => tone({ freq: 659, dur: 0.2, type: 'triangle', gain: 0.05 }), 200);
+    }
+  }
+
+  function pulseRansomTv(kind) {
+    state.ransomTvPulse = kind;
+    window.clearTimeout(ransomTvPulseTimer);
+    ransomTvPulseTimer = window.setTimeout(() => {
+      if (state.ransomTvPulse === kind) {
+        state.ransomTvPulse = '';
+        render();
+      }
+    }, 520);
+  }
+
+  function cueRansomTv(kind) {
+    playRansomTvSfx(kind);
+    pulseRansomTv(kind);
+  }
+
+  function ransomVoteCount(room) {
+    return Number(room?.voteMatch?.voteCount) || 0;
+  }
+
+  function syncRansomTvCues(room, prevRoom) {
+    if (!ransomTvCanCue() || !prevRoom) {
+      ransomRevealSfx = { matchId: '', a: 0, b: 0, settled: false };
+      return;
+    }
+    if ((room.players || []).length > (prevRoom.players || []).length) cueRansomTv('join');
+    if (room.phase === 'writing' && prevRoom.phase !== 'writing') cueRansomTv('start');
+    if ((room.submittedCount || 0) > (prevRoom.submittedCount || 0)) cueRansomTv('submit');
+    if (room.phase === 'voting' && room.voteOpen && !prevRoom.voteOpen) cueRansomTv('voteOpen');
+    if (
+      room.voteMatch?.id
+      && room.voteMatch.id === prevRoom.voteMatch?.id
+      && ransomVoteCount(room) > ransomVoteCount(prevRoom)
+    ) cueRansomTv('vote');
+    if (room.phase === 'scoreboard' && prevRoom.phase !== 'scoreboard') cueRansomTv('score');
+    if (room.phase === 'finished' && prevRoom.phase !== 'finished') cueRansomTv('finish');
+    if (room.phase !== 'reveal') ransomRevealSfx = { matchId: '', a: 0, b: 0, settled: false };
+  }
+
+  function syncRansomRevealSfx(room) {
+    if (!ransomTvCanCue() || room?.phase !== 'reveal' || !room.voteMatch) return;
+    const match = room.voteMatch;
+    const a = ransomRevealShownVotes(match.result?.aVotes, 'a');
+    const b = ransomRevealShownVotes(match.result?.bVotes, 'b');
+    if (ransomRevealSfx.matchId !== match.id) {
+      ransomRevealSfx = { matchId: match.id, a, b, settled: ransomRevealSettled(match) };
+      return;
+    }
+    if (a > ransomRevealSfx.a || b > ransomRevealSfx.b) playRansomTvSfx('stamp');
+    if (!ransomRevealSfx.settled && ransomRevealSettled(match)) {
+      const tied = (Number(match.result?.aVotes) || 0) === (Number(match.result?.bVotes) || 0);
+      cueRansomTv(tied ? 'tie' : 'winner');
+    }
+    ransomRevealSfx = { matchId: match.id, a, b, settled: ransomRevealSettled(match) };
   }
 
   function mooAudioUrl(index) {
@@ -838,6 +1273,7 @@
       madCow: p.madCow,
       answered: p.answered,
       answer: p.answer,
+      look: isRansom() ? ransomLookKey(p.look || p.cowLook) : '',
     }));
     const slim = {
       code: room.code,
@@ -859,6 +1295,19 @@
       vetoCount: room.vetoCount,
       chat: room.chat,
       vetoed: room.vetoed,
+      submittedCount: room.submittedCount,
+      neededCount: room.neededCount,
+      voteIndex: room.voteIndex,
+      currentWriteId: room.currentWrite?.id || null,
+      currentWriteSubmitted: Boolean(room.currentWrite?.submitted),
+      voteMatchId: room.voteMatch?.id || null,
+      ransomHostPage: isRansom() ? state.ransomHostPage : '',
+      voteOpen: Boolean(room.voteOpen),
+      voteCanVote: Boolean(room.voteMatch?.canVote),
+      yourVote: room.voteMatch?.yourVote || null,
+      voteWaiting: room.voteMatch?.waitingOn || 0,
+      voteCount: room.voteMatch?.voteCount || 0,
+      ransomTvPulse: isRansom() ? state.ransomTvPulse : '',
     };
     if (room.phase === 'reveal' || room.phase === 'finished') {
       slim.reveal = room.reveal;
@@ -1014,6 +1463,9 @@
         state.gameId = null;
         state.hostOpen = false;
         state.joinOpen = false;
+        state.playFromDevice = false;
+        state.playFromDeviceOpen = false;
+        state.deviceTipOpen = false;
       }
       return;
     }
@@ -1070,6 +1522,7 @@
   }
 
   function isJudgingFlowPhase() {
+    if (!isHerd()) return false;
     const phase = state.room?.phase;
     return phase === 'judging' || phase === 'reveal';
   }
@@ -1090,6 +1543,7 @@
   }
 
   function applyRoom(room) {
+    const prevRoom = state.room;
     const prevPhase = state.room?.phase;
     const prevPrompt = state.room?.prompt;
     const prevMadCow = state.lastMadCowId;
@@ -1097,6 +1551,7 @@
     const prevLateJoinCount = state.room?.lateJoinRequests?.length || state._lateJoinCount || 0;
     state.room = room;
     state.role = room.role;
+    state.streamHost = Boolean(room.streamHost);
     if (state.role === 'host' && Array.isArray(room.lateJoinRequests)) {
       const nextLate = room.lateJoinRequests.length;
       if (nextLate > prevLateJoinCount) {
@@ -1127,14 +1582,23 @@
 
     const me = youPlayer();
     if (room.phase === 'lobby' && me?.cowLook) {
-      const serverKey = cowLookKey(me.cowLook);
-      const localKey = cowLookKey(state.cowLook);
-      if (room.phase !== prevPhase || serverKey === localKey) {
-        state.cowLook = normalizeCowLook(me.cowLook);
-        persistCowLook();
+      if (isRansom()) {
+        const serverKey = ransomLookKey(me.look || me.cowLook);
+        const localKey = ransomLookKey(state.ransomLook);
+        if (room.phase !== prevPhase || serverKey === localKey) {
+          state.ransomLook = normalizeRansomLook(me.look || me.cowLook);
+          persistRansomLook();
+        }
+      } else {
+        const serverKey = cowLookKey(me.cowLook);
+        const localKey = cowLookKey(state.cowLook);
+        if (room.phase !== prevPhase || serverKey === localKey) {
+          state.cowLook = normalizeCowLook(me.cowLook);
+          persistCowLook();
+        }
       }
     }
-    document.body.classList.toggle('is-mad-cow', madCowVisible());
+    document.body.classList.toggle('is-mad-cow', isHerd() && madCowVisible());
 
     if (room.phase !== 'reveal') {
       if (me?.madCow && prevMadCow !== me.id) {
@@ -1148,6 +1612,12 @@
     }
 
     playIncomingMoos(room.moos);
+    syncRansomHostShow(room, prevPhase);
+    syncRansomTheme();
+    syncRansomTvCues(room, prevRoom);
+    if (isRansom() && room.phase === 'reveal') startRansomRevealClock();
+    else stopRansomRevealClock();
+    maybeAutoSubmitRansomNote();
 
     if (room.phase === 'reveal' && prevPhase !== 'reveal') {
       state._revealFrame = '';
@@ -1259,7 +1729,7 @@
     state.settingsOpen = true;
     state.settingsTab = (state.role === 'host' && state.room?.lateJoinRequests?.length)
       ? 'players'
-      : 'history';
+      : (isRansom() ? 'howto' : 'history');
     state.scoreDraft = Object.fromEntries((state.room?.players || []).map((p) => [p.id, p.score || 0]));
     state.madCowDraft = state.room?.madCowId || '';
     render();
@@ -1309,7 +1779,7 @@
 
   async function startTestGame() {
     const game = currentGame();
-    if (!String(state.name || '').trim()) {
+    if (!state.testAsTv && !String(state.name || '').trim()) {
       state.error = 'Pick a name';
       state.testOpen = true;
       render();
@@ -1324,13 +1794,16 @@
         action: 'createTest',
         gameId: game.id,
         name: state.name,
-        cowLook: normalizeCowLook(state.cowLook),
-        playAsHost: state.testAsHost,
-        botCount: state.testBotCount,
+        cowLook: isRansom() ? normalizeRansomLook(state.ransomLook) : normalizeCowLook(state.cowLook),
+        look: isRansom() ? normalizeRansomLook(state.ransomLook) : undefined,
+        playAsHost: isRansom() ? (state.testAsHost && !state.testAsTv) : state.testAsHost,
+        tvHost: isRansom() && Boolean(state.testAsTv),
+        botCount: isRansom() && state.testAsTv ? Math.max(3, Number(state.testBotCount) || 3) : state.testBotCount,
       });
       const token = data.hostToken || data.playerToken;
       const role = data.hostToken ? 'host' : 'player';
       state.token = token;
+      state.streamHost = false;
       applyRoom(data.room);
       saveSession(data.room.code, role, token, data.room.gameId);
       setUrl(gameUrl(data.room.gameId, data.room.code), true);
@@ -1345,9 +1818,14 @@
 
   async function hostGame() {
     const game = currentGame();
-    if (game.hostIsPlayer && !String(state.name || '').trim()) {
+    const playFromDevice = Boolean(state.playFromDevice);
+    const needsName = Boolean(game.hostIsPlayer || playFromDevice);
+    if (needsName && !String(state.name || '').trim()) {
       state.error = 'Pick a name';
-      state.hostOpen = true;
+      if (playFromDevice) {
+        state.hostOpen = true;
+        state.playFromDeviceOpen = true;
+      } else state.hostOpen = true;
       render();
       return;
     }
@@ -1360,9 +1838,12 @@
         action: 'create',
         gameId: game.id,
         name: state.name,
-        cowLook: normalizeCowLook(state.cowLook),
+        playFromThisDevice: playFromDevice,
+        cowLook: isRansom() ? normalizeRansomLook(state.ransomLook) : normalizeCowLook(state.cowLook),
+        look: isRansom() ? normalizeRansomLook(state.ransomLook) : undefined,
       });
       state.token = data.hostToken;
+      state.streamHost = false;
       applyRoom(data.room);
       saveSession(data.room.code, 'host', data.hostToken, data.room.gameId);
       setUrl(gameUrl(data.room.gameId, data.room.code), true);
@@ -1515,11 +1996,44 @@
         action: 'join',
         code: state.code,
         name: state.name,
-        cowLook: normalizeCowLook(state.cowLook),
+        cowLook: isRansom() ? normalizeRansomLook(state.ransomLook) : normalizeCowLook(state.cowLook),
+        look: isRansom() ? normalizeRansomLook(state.ransomLook) : undefined,
       });
       state.token = data.playerToken;
+      state.streamHost = false;
       applyRoom(data.room);
       saveSession(data.room.code, 'player', data.playerToken, data.room.gameId);
+      setUrl(gameUrl(data.room.gameId, data.room.code), true);
+      startPoll();
+    } catch (e) {
+      state.error = e.message;
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  async function streamTvHost() {
+    const code = (document.getElementById('room-code')?.value || state.code || '').toUpperCase();
+    state.code = code;
+    if (code.length !== 4) {
+      state.error = 'Enter a 4-letter room code';
+      render();
+      return;
+    }
+    state.busy = true;
+    state.error = '';
+    render();
+    try {
+      unlockAudio();
+      const data = await api('POST', {
+        action: 'streamHost',
+        code,
+      });
+      state.token = data.hostToken;
+      state.streamHost = true;
+      applyRoom(data.room);
+      saveSession(data.room.code, 'host', data.hostToken, data.room.gameId);
       setUrl(gameUrl(data.room.gameId, data.room.code), true);
       startPoll();
     } catch (e) {
@@ -1841,6 +2355,9 @@
     stopPoll();
     stopRevealClock();
     stopJudgingClock();
+    stopRansomHostShow();
+    stopRansomTheme();
+    stopRansomRevealClock();
     if (code && token) {
       try {
         await api('POST', { action: 'leave', code, token });
@@ -1855,8 +2372,12 @@
     state.room = null;
     state.token = null;
     state.role = null;
+    state.streamHost = false;
     state.hostOpen = false;
     state.joinOpen = false;
+    state.playFromDevice = false;
+    state.playFromDeviceOpen = false;
+    state.deviceTipOpen = false;
     state.inviteJoin = false;
     state.error = '';
     state.answerDraft = '';
@@ -1876,7 +2397,26 @@
     return escapeHtml(value).replace(/'/g, '&#39;');
   }
 
+  function renderRansomHowToPlayBody() {
+    return `
+      <div class="howto-body">
+        <p class="howto-tagline">Put the host screen on a TV. Everyone else plays from their phone.</p>
+        <ol class="howto-steps">
+          <li><strong>Host on a TV.</strong> Open Ransom on the device you’ll stream or plug into the TV. That screen is the shared board — it is not a player.</li>
+          <li><strong>Join from phones.</strong> Players go to ${escapeHtml(location.host)}/games/ransom, enter the room code, and pick a name. Need at least 3 players.</li>
+          <li><strong>Two prompts each round.</strong> You are paired against two other people. You and your opponent get the same prompt and the same pile of magazine words.</li>
+          <li><strong>Build a ransom note.</strong> Tap words onto the note, then drag them around. You can overlap pieces. Drag a word onto Remove to take it off. Up to 15 words. If time runs out, whatever is on the note gets used.</li>
+          <li><strong>Vote.</strong> The TV reads the prompt, then Note A, then Note B. After that, both notes stay up for 30 seconds. Everyone who did not write them votes. More votes means more points. Later rounds are worth more. Default is 3 rounds.</li>
+        </ol>
+        <ul class="howto-tips">
+          <li><strong>Play from this device</strong> is a fallback if you cannot put a host screen on a TV. It works, but the shared view will be cramped.</li>
+        </ul>
+      </div>
+    `;
+  }
+
   function renderHowToPlayBody() {
+    if (isRansom()) return renderRansomHowToPlayBody();
     const playTo = state.room?.targetScore ? targetScoreValue() : 8;
     return `
       <div class="howto-body">
@@ -1890,7 +2430,7 @@
         </ol>
         <ul class="howto-tips">
           <li><strong>Veto question</strong> — players can ask the host to skip a bad prompt. The host chooses Keep or Skip.</li>
-          <li><strong>Adult questions</strong> — some prompts are NSFW. Veto anything the herd does not want.</li>
+          <li><strong>Adult questions</strong> — some prompts are explicit NSFW. Veto anything the herd does not want.</li>
           <li><strong>Dispute results</strong> — after scores show, players can flag a round for the host to fix grouping.</li>
           <li><strong>Settings</strong> — peek at past questions anytime; host can adjust scores or cancel the game.</li>
         </ul>
@@ -1903,7 +2443,7 @@
       <div class="howto-backdrop" data-action="howto-close">
         <div class="howto-sheet howto-sheet--large" data-howto-sheet="1">
           <h2>How to Play</h2>
-          <p class="kicker howto-kicker">Herd</p>
+          <p class="kicker howto-kicker">${escapeHtml(currentGame().name)}</p>
           ${renderHowToPlayBody()}
           <button class="btn-ghost" data-action="howto-close" type="button">Close</button>
         </div>
@@ -1965,7 +2505,7 @@
       return `<p class="lede">Nobody else to boot yet.</p>`;
     }
     return `
-      <p class="lede">Remove someone who quit or went offline. They can reclaim their cow from the invite link.</p>
+      <p class="lede">Remove someone who quit or went offline. They can reclaim from the invite link.</p>
       <div class="herd-boot-list">
         ${players.map((p) => `
           <div class="herd-boot-row">
@@ -2011,6 +2551,10 @@
         <button class="btn-host late-join-btn" data-action="late-join-open" type="button" ${state.busy ? 'disabled' : ''}>Join late?</button>
         <p class="lede">Brand new? Pick a name below and the host can add you.</p>
       ` : ''}
+      ${isRansom() ? `
+        <button class="btn-host" data-action="stream-tv-host" type="button" ${state.busy ? 'disabled' : ''}>Stream TV Host</button>
+        <p class="lede ransom-stream-note">Watch the same TV screen from far away. You can also run the host controls.</p>
+      ` : ''}
       ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ''}
       <button class="btn-ghost change-code-btn" data-action="change-room-code" type="button">Wrong room?</button>
     `;
@@ -2028,7 +2572,7 @@
         <div class="game-grid">
           ${GAMES.map((game) => `
             <button class="game-card" data-game="${game.id}" type="button">
-              <div class="game-art">${cowSvg(2)}</div>
+              <div class="game-art ${game.id === 'ransom' ? 'game-art--ransom' : ''}">${game.id === 'ransom' ? ransomMark() : cowSvg(2)}</div>
               <div>
                 <strong>${game.name}</strong>
                 <span>${game.blurb}</span>
@@ -2040,7 +2584,104 @@
     `;
   }
 
+  function renderRansomMenu() {
+    const game = currentGame();
+    const joinForm = `
+          <form class="join-box" data-form="join">
+            ${state.inviteJoin ? `
+              <p class="invite-room">Room <strong>${escapeHtml(state.code)}</strong></p>
+              <button class="btn-ghost change-code-btn" data-action="change-room-code" type="button">Change room code</button>
+              <input id="room-code" type="hidden" value="${escapeAttr(state.code)}" />
+            ` : `
+              <label for="room-code">Room code</label>
+              <input id="room-code" class="code-input" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${escapeAttr(state.code)}" />
+            `}
+            <label for="player-name">Your name</label>
+            <input id="player-name" class="name-input" type="text" maxlength="16" autocomplete="nickname" value="${escapeAttr(state.name)}" />
+            <button class="btn-join" type="submit" ${state.busy ? 'disabled' : ''}>Join Ransom</button>
+            <button class="btn-host" data-action="stream-tv-host" type="button" ${state.busy ? 'disabled' : ''}>Stream TV Host</button>
+            <p class="lede ransom-stream-note">Watch the same TV screen from far away. You can also run the host controls.</p>
+          </form>
+    `;
+    return `
+      <header class="brand">
+        ${ransomMark().replace('class="ransom-mark"', 'class="brand-mark ransom-mark"')}
+        <h1>RANSOM</h1>
+        <p>${state.inviteJoin ? 'You’re invited' : 'Host on the TV. Play from phones.'}</p>
+      </header>
+      <section class="panel">
+        ${state.inviteJoin ? `
+          <h2>Join Ransom</h2>
+          <p class="lede">Pick a name. You’ll choose a disguise in the lobby.</p>
+          ${joinForm}
+        ` : `
+          <h2>Host or join</h2>
+          <p class="lede">The host device goes on the TV. Players join from their phones.</p>
+          <div class="actions">
+            <button class="btn-host" data-action="toggle-host" type="button" ${state.busy ? 'disabled' : ''}>Host Ransom</button>
+            <button class="btn-join" data-action="toggle-join" type="button">Join a Game</button>
+            <button class="btn-ghost test-mode-btn" data-action="toggle-test" type="button">Test Mode</button>
+          </div>
+          ${state.hostOpen ? `
+            <div class="join-box ransom-host-box">
+              <p class="lede">Put this screen on the TV. Players join from their phones.</p>
+              <button class="btn-host" data-action="host-tv" type="button" ${state.busy ? 'disabled' : ''}>Host on the TV</button>
+              <div class="play-device-row">
+                <button class="btn-ghost play-device-btn" data-action="toggle-play-device" type="button">Play from this device (Not recommended)</button>
+                <span class="info-tip-wrap ${state.deviceTipOpen ? 'is-open' : ''}">
+                  <button
+                    class="info-tip"
+                    data-action="toggle-device-tip"
+                    type="button"
+                    aria-label="Why this is not recommended"
+                    aria-expanded="${state.deviceTipOpen ? 'true' : 'false'}"
+                  >i</button>
+                </span>
+              </div>
+              <p class="info-tip-bubble ${state.deviceTipOpen ? 'is-open' : ''}" role="tooltip">
+                Ransom is meant to be played with the host device streamed to a TV. Everyone else joins from their phones. Playing the host screen on this same device works, but the shared view will be cramped.
+              </p>
+              ${state.playFromDeviceOpen ? `
+                <form class="join-box" data-form="play-device">
+                  <p class="lede">You’ll host and play on this device. Put a TV host up if you can.</p>
+                  <label for="host-name">Your name</label>
+                  <input id="host-name" class="name-input" type="text" maxlength="16" autocomplete="nickname" value="${escapeAttr(state.name)}" />
+                  <button class="btn-host" type="submit" ${state.busy ? 'disabled' : ''}>Start on this device</button>
+                </form>
+              ` : ''}
+            </div>
+          ` : ''}
+          ${state.testOpen ? `
+            <form class="join-box" data-form="test">
+              <p class="lede">${state.testAsTv ? 'Watch the TV view while bots write, vote, and score.' : 'Play a short game against bots so you can try notes and voting.'}</p>
+              ${state.testAsTv ? '' : `
+                <label for="test-name">Your name</label>
+                <input id="test-name" class="name-input" type="text" maxlength="16" autocomplete="nickname" value="${escapeAttr(state.name)}" />
+              `}
+              <p class="test-role-label">You play as</p>
+              <div class="test-role-row test-role-row--ransom">
+                <button class="test-role-btn ${state.testAsTv ? 'is-on' : ''}" data-action="test-as-tv" type="button">TV host</button>
+                <button class="test-role-btn ${!state.testAsTv && state.testAsHost ? 'is-on' : ''}" data-action="test-as-host" type="button">Host + player</button>
+                <button class="test-role-btn ${!state.testAsTv && !state.testAsHost ? 'is-on' : ''}" data-action="test-as-player" type="button">Player</button>
+              </div>
+              <label for="test-bots">Bots</label>
+              <select id="test-bots" class="test-bot-select">
+                ${(state.testAsTv ? [3, 4, 5, 6] : [2, 3, 4, 5]).map((n) => `<option value="${n}" ${Number(state.testBotCount) === n ? 'selected' : ''}>${n}</option>`).join('')}
+              </select>
+              <button class="btn-host" type="submit" ${state.busy ? 'disabled' : ''}>Start test game</button>
+            </form>
+          ` : ''}
+          ${state.joinOpen ? joinForm : ''}
+        `}
+        ${state.error ? `<p class="error">${escapeHtml(state.error)}</p>` : ''}
+        ${renderHowToPromoButton()}
+        <button class="btn-ghost back-link" data-action="back" type="button">All games</button>
+      </section>
+    `;
+  }
+
   function renderMenu() {
+    if (isRansom()) return renderRansomMenu();
     const game = currentGame();
     const joinForm = `
           <form class="join-box" data-form="join">
@@ -2198,7 +2839,7 @@
   function mountCowDock() {
     const dock = document.getElementById('cow-dock');
     if (!dock) return;
-    if (!inGame()) {
+    if (!inGame() || !isHerd()) {
       dock.hidden = true;
       dock.innerHTML = '';
       delete dock.dataset.herdKey;
@@ -2395,7 +3036,678 @@
     `;
   }
 
+  function renderRansomPlayerList(players) {
+    const list = players || [];
+    if (!list.length) {
+      return `<p class="empty-ransom">Waiting for players to join…</p>`;
+    }
+    return `
+      <ul class="ransom-player-list">
+        ${list.map((p) => `
+          <li>
+            ${ransomPortrait(p)}
+            <span>${escapeHtml(p.name)}</span>
+            ${p.isHost ? '<b>Host</b>' : ''}
+          </li>
+        `).join('')}
+      </ul>
+    `;
+  }
+
+  function renderRansomHost() {
+    const room = state.room;
+    const letters = String(room.code).split('');
+    const playingHere = Boolean(room.hostIsPlayer);
+    return `
+      <header class="brand">
+        <h1>RANSOM</h1>
+        <p>${state.streamHost || room.streamHost ? 'Streaming the TV host' : playingHere ? 'Host + player on this device' : 'TV host screen'}</p>
+      </header>
+      <section class="lobby ransom-lobby">
+        <div class="lobby-hero">
+          <p class="kicker">Room code</p>
+          <div class="room-code">${letters.map((ch) => `<span>${ch}</span>`).join('')}</div>
+          <button class="btn-share" data-action="share-invite" type="button">Copy invite link</button>
+          <p class="join-hint">Players join at ${escapeHtml(location.host)}/games/ransom and enter this code. Stream this screen to a TV.</p>
+        </div>
+        <div class="ransom-roster">
+          <h2>${room.players.length} player${room.players.length === 1 ? '' : 's'}</h2>
+          ${renderRansomPlayerList(room.players)}
+        </div>
+        ${playingHere ? `<p class="lede ransom-device-note">You’re playing as <strong>${escapeHtml(room.you?.name || state.name)}</strong> on this device.</p>` : ''}
+        ${playingHere ? renderRansomCustomizer({ inLobby: true }) : ''}
+        ${(room.players || []).some((p) => !p.isHost) ? `
+          <div class="host-boot-panel">
+            <h3>Players</h3>
+            ${renderHostBootList()}
+          </div>
+        ` : ''}
+        ${renderHowToPromoButton()}
+        <button class="btn-start" data-action="start" type="button" ${room.players.length >= 3 && !state.busy ? '' : 'disabled'}>
+          ${room.players.length >= 3 ? 'Start Game' : 'Need 3 players'}
+        </button>
+        ${room.testMode && room.players.length >= 3 ? '' : ''}
+        <button class="btn-ghost" data-action="leave" type="button">${state.streamHost || room.streamHost ? 'Leave stream' : 'Close room'}</button>
+      </section>
+    `;
+  }
+
+  function renderRansomPlayerLobby() {
+    const room = state.room;
+    const you = room.you?.name || state.name;
+    return `
+      <header class="brand">
+        <h1>RANSOM</h1>
+        <p>You're in</p>
+      </header>
+      <section class="panel player-wait">
+        <h2>Welcome, ${escapeHtml(you)}</h2>
+        <p class="lede">Look at the TV. Your phone is the controller. Waiting for the host to start.</p>
+        <div class="you-pill">Room ${escapeHtml(room.code)}</div>
+        ${renderRansomCustomizer({ inLobby: true })}
+        <div class="ransom-roster" style="margin-top:16px;">
+          <h2>Players</h2>
+          ${renderRansomPlayerList(room.players)}
+        </div>
+        ${renderHowToPromoButton()}
+        <button class="btn-ghost" data-action="leave" type="button">Leave</button>
+      </section>
+    `;
+  }
+
+  function ransomPlayerName(id) {
+    return (state.room?.players || []).find((p) => p.id === id)?.name || 'Player';
+  }
+
+  function ransomPlayerById(id) {
+    return (state.room?.players || []).find((p) => p.id === id) || null;
+  }
+
+  function ransomRevealHeading(id) {
+    const player = ransomPlayerById(id);
+    return `<span class="ransom-reveal-name">${ransomPortrait(player, 'is-small')}${escapeHtml(player?.name || 'Player')}</span>`;
+  }
+
+  function ransomSecondsLeft() {
+    const started = Date.parse(state.room?.phaseStartedAt || '');
+    const ms = Number(state.room?.phaseMs || 0);
+    if (!Number.isFinite(started) || ms <= 0) return null;
+    return Math.max(0, Math.ceil((started + ms - (Date.now() - (state.serverSkew || 0))) / 1000));
+  }
+
+  function ransomTimerHtml() {
+    const left = ransomSecondsLeft();
+    if (left == null) return '';
+    return `<p class="ransom-timer">${left}s</p>`;
+  }
+
+  function ensureRansomDraft() {
+    const current = state.room?.currentWrite;
+    if (!current || current.submitted) {
+      state.ransomDraft = null;
+      return null;
+    }
+    if (!state.ransomDraft || state.ransomDraft.matchupId !== current.id) {
+      state.ransomDraft = {
+        matchupId: current.id,
+        pieces: Array.isArray(current.note?.pieces) ? current.note.pieces.map((piece) => ({ ...piece })) : [],
+      };
+      state.ransomSelectedId = '';
+    }
+    return state.ransomDraft;
+  }
+
+  function ransomWordClass(word, index) {
+    const fonts = ['cut-a', 'cut-b', 'cut-c', 'cut-d'];
+    const suffix = /^(s|es|ing|ed|er|ly|'s)$/i.test(String(word || ''));
+    return `${fonts[Math.abs((word || '').length + index) % fonts.length]}${suffix ? ' is-suffix' : ''}`;
+  }
+
+  function renderRansomNote(pieces, { interactive } = {}) {
+    return `
+      <div class="ransom-note ${interactive ? 'is-live' : ''}" data-ransom-note="${interactive ? '1' : '0'}">
+        ${(pieces || []).map((piece, index) => `
+          <div
+            class="ransom-cut ${ransomWordClass(piece.word, index)} ${state.ransomSelectedId === piece.id ? 'is-on' : ''}"
+            data-piece-id="${escapeAttr(piece.id)}"
+            style="left:${Number(piece.x) || 0}%; top:${Number(piece.y) || 0}%; transform: rotate(${Number(piece.r) || 0}deg);"
+          >${escapeHtml(piece.word)}</div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function ransomVoteLabel(count) {
+    const n = Number(count) || 0;
+    return `${n} vote${n === 1 ? '' : 's'}`;
+  }
+
+  function ransomRevealElapsed() {
+    const started = Date.parse(state.room?.phaseStartedAt || '');
+    if (!Number.isFinite(started)) return 0;
+    return Math.max(0, Date.now() - started - (state.serverSkew || 0));
+  }
+
+  function ransomRevealShownVotes(total, side) {
+    const votes = Math.max(0, Number(total) || 0);
+    const elapsed = ransomRevealElapsed();
+    const start = side === 'b' ? 900 + Math.max(votes, 1) * 220 : 500;
+    if (elapsed < start) return 0;
+    if (!votes) return 0;
+    return Math.min(votes, Math.floor((elapsed - start) / 220) + 1);
+  }
+
+  function ransomRevealSettled(match) {
+    const a = Number(match?.result?.aVotes) || 0;
+    const b = Number(match?.result?.bVotes) || 0;
+    return ransomRevealShownVotes(a, 'a') >= a && ransomRevealShownVotes(b, 'b') >= b
+      && ransomRevealElapsed() >= 900 + Math.max(a, 1) * 220 + Math.max(b, 1) * 220;
+  }
+
+  function ransomRevealVoteHtml(match, side) {
+    const total = Number(side === 'b' ? match?.result?.bVotes : match?.result?.aVotes) || 0;
+    const shown = ransomRevealShownVotes(total, side);
+    const stamps = Array.from({ length: shown }, (_, index) => (
+      `<span class="ransom-vote-stamp" style="--stamp:${index}">●</span>`
+    )).join('');
+    return `
+      <div class="ransom-vote-tally" data-side="${side}">
+        <div class="ransom-vote-stamps">${stamps}</div>
+        <p class="lede ransom-vote-count">${ransomVoteLabel(shown)}</p>
+      </div>
+    `;
+  }
+
+  function ransomRevealCardClass(match, side) {
+    if (!ransomRevealSettled(match)) return '';
+    const a = Number(match?.result?.aVotes) || 0;
+    const b = Number(match?.result?.bVotes) || 0;
+    if (a === b) return 'is-tie';
+    const won = side === 'a' ? a > b : b > a;
+    return won ? 'is-winner' : 'is-loser';
+  }
+
+  function ransomVoteInboxHtml(match) {
+    const voted = Number(match?.voteCount) || 0;
+    const total = Number(match?.voterCount) || 0;
+    const stamps = Array.from({ length: voted }, (_, index) => (
+      `<span class="ransom-vote-stamp ${state.ransomTvPulse === 'vote' && index === voted - 1 ? 'is-new' : ''}" style="--stamp:${index}">●</span>`
+    )).join('');
+    return `
+      <div class="ransom-vote-inbox ${state.ransomTvPulse === 'vote' ? 'is-pop' : ''}">
+        <div class="ransom-vote-stamps">${stamps}</div>
+        <p class="lede">${voted} of ${total} vote${total === 1 ? '' : 's'} in</p>
+      </div>
+    `;
+  }
+
+  function ransomRevealFooter(match) {
+    if (!ransomRevealSettled(match)) return 'Counting the votes…';
+    const a = Number(match?.result?.aVotes) || 0;
+    const b = Number(match?.result?.bVotes) || 0;
+    if (a === b) return 'It is a tie';
+    return 'Points awarded';
+  }
+
+  function renderRansomScoreboard() {
+    return `
+      <div class="scoreboard">
+        ${(state.room?.players || []).slice().sort((a, b) => b.score - a.score).map((p) => `
+          <div class="score-line">
+            <span class="ransom-score-name">${ransomPortrait(p, 'is-small')}${escapeHtml(p.name)}</span>
+            <b>${p.score || 0}</b>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function ransomIsSuffix(word) {
+    return /^(s|es|ing|ed|er|ly|'s)$/i.test(String(word || ''));
+  }
+
+  function ransomNoteSpeech(pieces) {
+    const ordered = [...(pieces || [])].sort((a, b) => {
+      const dy = (Number(a.y) || 0) - (Number(b.y) || 0);
+      if (Math.abs(dy) > 8) return dy;
+      return (Number(a.x) || 0) - (Number(b.x) || 0);
+    });
+    let text = '';
+    ordered.forEach((piece) => {
+      const word = String(piece.word || '').trim();
+      if (!word) return;
+      if (!text) text = word;
+      else if (ransomIsSuffix(word)) text += word;
+      else text += ` ${word}`;
+    });
+    return text || 'This note is blank.';
+  }
+
+  function ransomHostTv() {
+    return Boolean(isRansom() && state.role === 'host' && !state.room?.you?.id);
+  }
+
+  function stopRansomHostShow() {
+    ransomShowToken += 1;
+    state.ransomHostPage = '';
+    state.ransomHostMatchId = '';
+    if (typeof window.stopSpeech === 'function') window.stopSpeech();
+  }
+
+  function waitMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function speakRansomLine(text, direction, token) {
+    const line = String(text || '').trim();
+    if (!line || token !== ransomShowToken) return;
+    try {
+      if (typeof window.speakText === 'function') {
+        await window.speakText(line, { direction });
+        return;
+      }
+    } catch (_) {}
+    if (token === ransomShowToken) await waitMs(2200);
+  }
+
+  async function runRansomHostShow(match) {
+    const token = ++ransomShowToken;
+    const [leftId, rightId] = match?.playerIds || [];
+    const prompt = String(match?.prompt || '').trim();
+    const noteA = ransomNoteSpeech(match?.notes?.[leftId]?.pieces);
+    const noteB = ransomNoteSpeech(match?.notes?.[rightId]?.pieces);
+    state.ransomHostMatchId = match?.id || '';
+    state.ransomHostPage = 'prompt';
+    render();
+    if (typeof window.prefetchSpeech === 'function') {
+      window.prefetchSpeech(prompt, { direction: 'dramatic game show host, clear and punchy' }).catch(() => {});
+      window.prefetchSpeech(noteA, { direction: 'read this ransom note as written, slightly awkward' }).catch(() => {});
+      window.prefetchSpeech(noteB, { direction: 'read this ransom note as written, slightly awkward' }).catch(() => {});
+    }
+    await speakRansomLine(prompt, 'dramatic game show host, clear and punchy', token);
+    if (token !== ransomShowToken) return;
+    state.ransomHostPage = 'noteA';
+    render();
+    await speakRansomLine(noteA, 'read this ransom note as written, slightly awkward', token);
+    if (token !== ransomShowToken) return;
+    state.ransomHostPage = 'noteB';
+    render();
+    await speakRansomLine(noteB, 'read this ransom note as written, slightly awkward', token);
+    if (token !== ransomShowToken) return;
+    state.ransomHostPage = 'all';
+    render();
+    await openRansomVoteWindow();
+  }
+
+  function syncRansomHostShow(room, prevPhase) {
+    if (!ransomHostTv() || room?.phase !== 'voting' || !room.voteMatch?.id) {
+      if (state.ransomHostPage || state.ransomHostMatchId) stopRansomHostShow();
+      return;
+    }
+    if (state.ransomHostMatchId === room.voteMatch.id && state.ransomHostPage) return;
+    if (room.voteOpen) {
+      state.ransomHostMatchId = room.voteMatch.id;
+      state.ransomHostPage = 'all';
+      return;
+    }
+    runRansomHostShow(room.voteMatch).catch(() => {
+      if (state.room?.voteMatch?.id === room.voteMatch.id) {
+        state.ransomHostPage = 'all';
+        openRansomVoteWindow();
+        render();
+      }
+    });
+  }
+
+  async function openRansomVoteWindow() {
+    if (!state.room?.code || state.role !== 'host' || state.room.voteOpen) return;
+    try {
+      const data = await api('POST', {
+        action: 'ransomVoteOpen',
+        code: state.room.code,
+        token: state.token,
+      });
+      applyRoom(data.room);
+    } catch (_) {}
+  }
+
+  function renderRansomHostVotePair(match, phase) {
+    const [leftId, rightId] = match?.playerIds || [];
+    return `
+      <div class="ransom-vote-pair">
+        <div class="ransom-vote-card ${phase === 'reveal' ? ransomRevealCardClass(match, 'a') : ''}">
+          <h2>${phase === 'reveal' ? ransomRevealHeading(leftId) : 'Note A'}</h2>
+          ${renderRansomNote(match?.notes?.[leftId]?.pieces)}
+          ${phase === 'reveal' ? ransomRevealVoteHtml(match, 'a') : ''}
+        </div>
+        <div class="ransom-vote-card ${phase === 'reveal' ? ransomRevealCardClass(match, 'b') : ''}">
+          <h2>${phase === 'reveal' ? ransomRevealHeading(rightId) : 'Note B'}</h2>
+          ${renderRansomNote(match?.notes?.[rightId]?.pieces)}
+          ${phase === 'reveal' ? ransomRevealVoteHtml(match, 'b') : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderRansomHostGame() {
+    const room = state.room;
+    const phase = room.phase;
+    if (phase === 'writing') {
+      return `
+        <header class="brand compact">
+          <p class="kicker">Round ${room.round} of ${room.totalRounds || 3}</p>
+          <h1>Write your notes</h1>
+        </header>
+        <section class="panel">
+          ${ransomTimerHtml()}
+          <p class="lede ransom-submit-count ${state.ransomTvPulse === 'submit' ? 'is-pop' : ''}">${room.submittedCount || 0} of ${room.neededCount || 0} notes are in.</p>
+          ${renderRansomPlayerList(room.players)}
+          <button class="btn-ghost" data-action="ransom-next" type="button">Skip writing</button>
+        </section>
+      `;
+    }
+    if (phase === 'voting' || phase === 'reveal') {
+      const match = room.voteMatch;
+      const [leftId, rightId] = match?.playerIds || [];
+      const page = phase === 'voting' ? (state.ransomHostPage || 'prompt') : 'all';
+      if (phase === 'voting' && page === 'prompt') {
+        return `
+          <header class="brand compact">
+            <p class="kicker">Round ${room.round} · match ${(room.voteIndex || 0) + 1} of ${room.matchupCount || 0}</p>
+            <h1>The prompt</h1>
+          </header>
+          <section class="ransom-read-stage">
+            <p class="ransom-read-prompt">${escapeHtml(match?.prompt || '')}</p>
+            <button class="btn-ghost" data-action="ransom-next" type="button">Skip voting</button>
+          </section>
+        `;
+      }
+      if (phase === 'voting' && (page === 'noteA' || page === 'noteB')) {
+        const noteId = page === 'noteA' ? leftId : rightId;
+        return `
+          <header class="brand compact">
+            <p class="kicker">Round ${room.round} · match ${(room.voteIndex || 0) + 1} of ${room.matchupCount || 0}</p>
+            <h1>${page === 'noteA' ? 'Note A' : 'Note B'}</h1>
+          </header>
+          <section class="ransom-read-stage">
+            <div class="ransom-vote-card ransom-read-note">
+              ${renderRansomNote(match?.notes?.[noteId]?.pieces)}
+            </div>
+            <button class="btn-ghost" data-action="ransom-next" type="button">Skip voting</button>
+          </section>
+        `;
+      }
+      return `
+        <header class="brand compact">
+          <p class="kicker">Round ${room.round} · match ${(room.voteIndex || 0) + 1} of ${room.matchupCount || 0}</p>
+          <h1 class="prompt">${escapeHtml(match?.prompt || '')}</h1>
+        </header>
+        <section class="ransom-vote-stage">
+          ${phase === 'voting' && room.voteOpen ? ransomTimerHtml() : ''}
+          ${renderRansomHostVotePair(match, phase)}
+          ${phase === 'voting' ? ransomVoteInboxHtml(match) : ''}
+          <p class="lede">${phase === 'voting' ? 'Votes stay secret until the reveal.' : ransomRevealFooter(match)}</p>
+          <button class="btn-ghost" data-action="ransom-next" type="button">${phase === 'voting' ? 'Skip voting' : 'Next'}</button>
+        </section>
+      `;
+    }
+    const winner = (room.players || []).find((p) => p.id === room.winnerId);
+    return `
+      <header class="brand">
+        <h1>RANSOM</h1>
+        <p>${phase === 'finished' ? 'Game over' : `Round ${room.round} scores`}</p>
+      </header>
+      <section class="panel">
+        ${phase === 'finished' ? `<h2>${winner ? `${escapeHtml(winner.name)} wins` : 'It is a tie'}</h2>` : '<h2>Scores</h2>'}
+        <div class="${state.ransomTvPulse === 'score' || state.ransomTvPulse === 'finish' || state.ransomTvPulse === 'winner' ? 'is-pop' : ''}">
+          ${renderRansomScoreboard()}
+        </div>
+        ${phase === 'finished' ? `<button class="btn-start" data-action="again" type="button">Play Again?</button>` : `<button class="btn-ghost" data-action="ransom-next" type="button">Next round</button>`}
+        <button class="btn-ghost" data-action="leave" type="button">${state.streamHost || state.room?.streamHost ? 'Leave stream' : 'Close room'}</button>
+      </section>
+    `;
+  }
+
+  function renderRansomPlayerGame() {
+    const room = state.room;
+    const phase = room.phase;
+    if (phase === 'writing') {
+      const current = room.currentWrite;
+      if (!current || current.submitted && (room.myMatchups || []).every((match) => match.submitted)) {
+        return `
+          <header class="brand compact">
+            <p class="kicker">Round ${room.round}</p>
+            <h1>Notes are in</h1>
+          </header>
+          <section class="panel">
+            <p class="lede">Waiting on the rest of the room. Look at the TV.</p>
+            ${ransomTimerHtml()}
+          </section>
+        `;
+      }
+      if (current.submitted) {
+        return `
+          <header class="brand compact">
+            <p class="kicker">Round ${room.round}</p>
+            <h1>First note locked</h1>
+          </header>
+          <section class="panel">
+            <p class="lede">Your second prompt is next.</p>
+          </section>
+        `;
+      }
+      const draft = ensureRansomDraft();
+      const used = {};
+      (draft?.pieces || []).forEach((piece) => {
+        used[piece.word] = (used[piece.word] || 0) + 1;
+      });
+      const available = {};
+      (current.words || []).forEach((word) => {
+        available[word] = (available[word] || 0) + 1;
+      });
+      const filter = String(state.ransomFilter || '').toLowerCase();
+      const words = (current.words || []).filter((word) => !filter || word.toLowerCase().includes(filter));
+      return `
+        <section class="ransom-play">
+          <div class="ransom-play-top">
+            <p class="kicker">Round ${room.round} · note ${(room.myMatchups || []).findIndex((match) => match.id === current.id) + 1} of 2</p>
+            ${ransomTimerHtml()}
+            ${renderRansomNote(draft?.pieces || [], { interactive: true })}
+            <div class="ransom-play-tools">
+              <div class="ransom-remove-zone" data-ransom-remove="1">Remove</div>
+              <button class="btn-host" data-action="ransom-submit" type="button" ${state.busy ? 'disabled' : ''}>Submit note</button>
+            </div>
+          </div>
+          <div class="ransom-play-bottom">
+            <h1 class="prompt">${escapeHtml(current.prompt)}</h1>
+            <input id="ransom-filter" class="name-input" type="search" placeholder="Find a word" value="${escapeAttr(state.ransomFilter)}" />
+            <div class="ransom-word-bank">
+              ${words.map((word, index) => {
+                const left = (available[word] || 0) - (used[word] || 0);
+                return `
+                  <button
+                    class="ransom-bank-word ${left > 0 ? '' : 'is-used'}"
+                    data-action="ransom-add"
+                    data-word="${escapeAttr(word)}"
+                    type="button"
+                    ${left > 0 && (draft?.pieces || []).length < 15 ? '' : 'disabled'}
+                  >${escapeHtml(word)}</button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </section>
+      `;
+    }
+    if (phase === 'voting' || phase === 'reveal') {
+      const match = room.voteMatch;
+      const [leftId, rightId] = match?.playerIds || [];
+      const canVote = Boolean(match?.canVote);
+      return `
+        <header class="brand compact">
+          <p class="kicker">${phase === 'voting' ? 'Vote' : 'Results'}</p>
+          <h1 class="prompt">${escapeHtml(match?.prompt || '')}</h1>
+        </header>
+        <section class="ransom-vote-stage">
+          ${phase === 'voting' && room.voteOpen ? ransomTimerHtml() : ''}
+          <div class="ransom-vote-pair">
+            <div class="ransom-vote-card ${match?.yourVote === leftId ? 'is-on' : ''} ${canVote ? 'is-votable' : ''} ${phase === 'reveal' ? ransomRevealCardClass(match, 'a') : ''}" ${canVote ? `data-action="ransom-vote" data-choice="${escapeAttr(leftId || '')}" role="button" tabindex="0"` : ''}>
+              <h2>${phase === 'reveal' ? ransomRevealHeading(leftId) : 'Note A'}</h2>
+              ${renderRansomNote(match?.notes?.[leftId]?.pieces)}
+              ${phase === 'reveal' ? ransomRevealVoteHtml(match, 'a') : ''}
+            </div>
+            <div class="ransom-vote-card ${match?.yourVote === rightId ? 'is-on' : ''} ${canVote ? 'is-votable' : ''} ${phase === 'reveal' ? ransomRevealCardClass(match, 'b') : ''}" ${canVote ? `data-action="ransom-vote" data-choice="${escapeAttr(rightId || '')}" role="button" tabindex="0"` : ''}>
+              <h2>${phase === 'reveal' ? ransomRevealHeading(rightId) : 'Note B'}</h2>
+              ${renderRansomNote(match?.notes?.[rightId]?.pieces)}
+              ${phase === 'reveal' ? ransomRevealVoteHtml(match, 'b') : ''}
+            </div>
+          </div>
+          <p class="lede">${phase === 'reveal' ? ransomRevealFooter(match) : phase === 'voting' && !room.voteOpen ? 'The TV is reading the notes.' : canVote ? 'Tap the note you like better.' : match?.yourVote ? 'Vote locked. Look at the TV.' : 'You wrote one of these. No voting.'}</p>
+        </section>
+      `;
+    }
+    const winner = (room.players || []).find((p) => p.id === room.winnerId);
+    return `
+      <header class="brand">
+        <h1>RANSOM</h1>
+        <p>${phase === 'finished' ? 'Game over' : 'Scores'}</p>
+      </header>
+      <section class="panel">
+        ${phase === 'finished' ? `<h2>${winner ? `${escapeHtml(winner.name)} wins` : 'It is a tie'}</h2>` : '<h2>Round scores</h2>'}
+        ${renderRansomScoreboard()}
+        ${state.role === 'host' && phase === 'finished' ? `<button class="btn-start" data-action="again" type="button">Play Again?</button>` : ''}
+        <button class="btn-ghost" data-action="leave" type="button">${state.streamHost || state.room?.streamHost ? 'Leave stream' : state.role === 'host' ? 'Close room' : 'Leave'}</button>
+      </section>
+    `;
+  }
+
+  function renderRansomGame() {
+    if (state.room?.you?.id) return renderRansomPlayerGame();
+    return renderRansomHostGame();
+  }
+
+  async function submitRansomNote() {
+    const draft = ensureRansomDraft();
+    if (!draft || !state.room?.code) return;
+    state.busy = true;
+    render();
+    try {
+      const data = await api('POST', {
+        action: 'submitNote',
+        code: state.room.code,
+        token: state.token,
+        matchupId: draft.matchupId,
+        note: { pieces: draft.pieces },
+      });
+      state.ransomDraft = null;
+      applyRoom(data.room);
+    } catch (e) {
+      if (!/not writing/i.test(e.message)) setToast(e.message);
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  let ransomDraftSaveTimer = 0;
+
+  function scheduleRansomDraftSave() {
+    window.clearTimeout(ransomDraftSaveTimer);
+    ransomDraftSaveTimer = window.setTimeout(() => {
+      saveRansomDraft().catch(() => {});
+    }, 280);
+  }
+
+  async function saveRansomDraft() {
+    const draft = state.ransomDraft;
+    if (!draft || !state.room?.code || state.room.currentWrite?.submitted) return;
+    if (state.room.phase !== 'writing') return;
+    await api('POST', {
+      action: 'saveNote',
+      code: state.room.code,
+      token: state.token,
+      matchupId: draft.matchupId,
+      note: { pieces: draft.pieces },
+    });
+  }
+
+  function maybeAutoSubmitRansomNote() {
+    if (!isRansom() || state.room?.phase !== 'writing' || state.busy) return;
+    if (!state.room?.you?.id || state.room.currentWrite?.submitted) return;
+    if (ransomSecondsLeft() !== 0) return;
+    const writeId = state.room.currentWrite?.id || '';
+    if (!writeId || state._ransomAutoSubmitId === writeId) return;
+    state._ransomAutoSubmitId = writeId;
+    submitRansomNote();
+  }
+
+  async function voteRansomNote(choiceId) {
+    if (!choiceId || !state.room?.code) return;
+    state.busy = true;
+    render();
+    try {
+      const data = await api('POST', {
+        action: 'voteNote',
+        code: state.room.code,
+        token: state.token,
+        choiceId,
+      });
+      applyRoom(data.room);
+    } catch (e) {
+      setToast(e.message);
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  async function ransomNext() {
+    if (state.role !== 'host' || !state.room?.code) return;
+    await postAction('ransomNext');
+  }
+
+  function addRansomWord(word) {
+    const draft = ensureRansomDraft();
+    if (!draft || !word || draft.pieces.length >= 15) return;
+    const current = state.room?.currentWrite;
+    const available = (current?.words || []).filter((item) => item === word).length;
+    const used = draft.pieces.filter((piece) => piece.word === word).length;
+    if (used >= available) return;
+    const index = draft.pieces.length;
+    draft.pieces.push({
+      id: `p${Date.now()}-${index}`,
+      word,
+      x: 14 + (index % 4) * 18,
+      y: 18 + Math.floor(index / 4) * 20,
+      r: ((index * 7) % 13) - 6,
+    });
+    state.ransomSelectedId = draft.pieces[draft.pieces.length - 1].id;
+    scheduleRansomDraftSave();
+    render();
+  }
+
+  function ransomRemoveZone() {
+    return document.querySelector('[data-ransom-remove="1"]');
+  }
+
+  function pointerOverRansomRemove(event) {
+    const zone = ransomRemoveZone();
+    if (!zone || !event) return false;
+    const rect = zone.getBoundingClientRect();
+    return event.clientX >= rect.left && event.clientX <= rect.right
+      && event.clientY >= rect.top && event.clientY <= rect.bottom;
+  }
+
+  function removeRansomPiece(pieceId) {
+    const draft = ensureRansomDraft();
+    if (!draft || !pieceId) return;
+    draft.pieces = draft.pieces.filter((piece) => piece.id !== pieceId);
+    state.ransomSelectedId = '';
+    scheduleRansomDraftSave();
+  }
+
   function renderHost() {
+    if (isRansom()) return renderRansomHost();
     const room = state.room;
     const letters = String(room.code).split('');
     const canStart = room.players.length >= 3;
@@ -2431,6 +3743,7 @@
   }
 
   function renderPlayerLobby() {
+    if (isRansom()) return renderRansomPlayerLobby();
     const room = state.room;
     const you = room.you?.name || state.name;
     return `
@@ -2987,6 +4300,7 @@
   }
 
   function renderGame() {
+    if (isRansom()) return renderRansomGame();
     const phase = state.room?.phase;
     if (phase === 'answering') return renderAnswering();
     if (phase === 'judging' || phase === 'reveal') return renderJudgingFlow();
@@ -3011,6 +4325,7 @@
 
   function renderChatButton() {
     if (!state.room) return '';
+    if (isRansom() && state.role === 'host' && !state.room.hostIsPlayer) return '';
     const unread = chatUnreadCount();
     return `
       <button class="chat-fab" data-action="chat" type="button" aria-label="Chat">
@@ -3042,10 +4357,10 @@
     return `
       <div class="chat-backdrop">
         <div class="chat-sheet" data-chat-sheet="1">
-          <h2>Pasture chat</h2>
+          <h2>${isRansom() ? 'Room chat' : 'Pasture chat'}</h2>
           <div class="chat-log">${renderChatLog()}</div>
           <form class="chat-form" data-form="chat">
-            <input id="herd-chat" class="name-input" type="text" maxlength="140" autocomplete="off" placeholder="Message the herd" value="${escapeAttr(state.chatDraft)}" />
+            <input id="herd-chat" class="name-input" type="text" maxlength="140" autocomplete="off" placeholder="${isRansom() ? 'Message the room' : 'Message the herd'}" value="${escapeAttr(state.chatDraft)}" />
             <button class="btn-host" type="submit" ${state.chatBusy ? 'disabled' : ''}>Send</button>
           </form>
           <button class="btn-ghost" data-action="chat-close" type="button">Close</button>
@@ -3220,15 +4535,15 @@
             ` : ''}
           </div>
           <div class="settings-tabs">
-            ${host && state.room?.phase === 'lobby' ? `<button class="btn-ghost ${state.settingsTab === 'game' ? 'is-on' : ''}" data-action="settings-game" type="button">Game</button>` : ''}
+            ${host && isHerd() && state.room?.phase === 'lobby' ? `<button class="btn-ghost ${state.settingsTab === 'game' ? 'is-on' : ''}" data-action="settings-game" type="button">Game</button>` : ''}
             ${host ? `<button class="btn-ghost ${state.settingsTab === 'players' ? 'is-on' : ''}" data-action="settings-players" type="button">Players${
               (state.room?.lateJoinRequests?.length)
                 ? ` (${state.room.lateJoinRequests.length})`
                 : ''
             }</button>` : ''}
             <button class="btn-ghost ${state.settingsTab === 'howto' ? 'is-on' : ''}" data-action="settings-howto" type="button">How to play</button>
-            <button class="btn-ghost ${state.settingsTab === 'history' ? 'is-on' : ''}" data-action="settings-history" type="button">Previous questions</button>
-            ${host && state.room?.phase !== 'lobby' ? `<button class="btn-ghost ${state.settingsTab === 'scores' ? 'is-on' : ''}" data-action="settings-scores" type="button">Scores</button>` : ''}
+            ${isHerd() ? `<button class="btn-ghost ${state.settingsTab === 'history' ? 'is-on' : ''}" data-action="settings-history" type="button">Previous questions</button>` : ''}
+            ${host && isHerd() && state.room?.phase !== 'lobby' ? `<button class="btn-ghost ${state.settingsTab === 'scores' ? 'is-on' : ''}" data-action="settings-scores" type="button">Scores</button>` : ''}
           </div>
           ${state.settingsTab === 'howto' ? `<div class="howto-settings">${renderHowToPlayBody()}</div>` : state.settingsTab === 'players' && host ? renderHostPlayersSettings() : state.settingsTab === 'game' && host ? renderGameOptionsEditor({ showLockedNote: true }) : state.settingsTab === 'scores' && host ? `
             <div class="override-list">
@@ -3252,7 +4567,7 @@
             ${state.room?.phase !== 'lobby' ? `
               <button class="btn-host" data-action="cancel-game" type="button">Cancel game</button>
             ` : ''}
-          ` : renderHistoryList()}
+          ` : isHerd() ? renderHistoryList() : `<div class="howto-settings">${renderHowToPlayBody()}</div>`}
           <button class="btn-ghost" data-action="settings-close" type="button">Close</button>
         </div>
       </div>
@@ -3298,11 +4613,14 @@
 
   function mountChatOverlay() {
     if (!overlayRoot || !state.room) return;
-    if (!overlayRoot.querySelector('.chat-fab')) {
-      overlayRoot.insertAdjacentHTML('beforeend', renderChatButton());
+    const chatBtn = renderChatButton();
+    if (!chatBtn) {
+      overlayRoot.querySelectorAll('.chat-fab, .chat-backdrop').forEach((el) => el.remove());
+    } else if (!overlayRoot.querySelector('.chat-fab')) {
+      overlayRoot.insertAdjacentHTML('beforeend', chatBtn);
     } else {
       const fab = overlayRoot.querySelector('.chat-fab');
-      if (fab) fab.outerHTML = renderChatButton();
+      if (fab) fab.outerHTML = chatBtn;
     }
     const existing = overlayRoot.querySelector('.chat-backdrop');
     if (!state.chatOpen || state.settingsOpen || state.overrideOpen) {
@@ -3363,9 +4681,13 @@
       gameId: state.gameId,
       hostOpen: state.hostOpen,
       joinOpen: state.joinOpen,
+      playFromDevice: state.playFromDevice,
+      playFromDeviceOpen: state.playFromDeviceOpen,
+      deviceTipOpen: state.deviceTipOpen,
       testOpen: state.testOpen,
       testAccess: state.testAccess,
       testAsHost: state.testAsHost,
+      testAsTv: state.testAsTv,
       testBotCount: state.testBotCount,
       inviteJoin: state.inviteJoin,
       reclaimOpen: state.reclaimOpen,
@@ -3390,7 +4712,22 @@
       scoreDraft: state.settingsOpen ? state.scoreDraft : null,
       madCowDraft: state.settingsOpen ? state.madCowDraft : null,
       cowLook: cowLookKey(state.cowLook),
+      ransomLook: isRansom() ? ransomLookKey(state.ransomLook) : '',
+      ransomFilter: isRansom() ? state.ransomFilter : '',
+      ransomSelectedId: isRansom() ? state.ransomSelectedId : '',
+      ransomDraftCount: isRansom() ? (state.ransomDraft?.pieces || []).length : 0,
+      ransomHostPage: isRansom() ? state.ransomHostPage : '',
+      ransomRevealTick: isRansom() && state.room?.phase === 'reveal' ? state.ransomRevealTick : 0,
+      ransomTvPulse: isRansom() ? state.ransomTvPulse : '',
+      streamHost: Boolean(state.streamHost),
     });
+  }
+
+  function patchRansomTimer() {
+    const el = app.querySelector('.ransom-timer');
+    const left = ransomSecondsLeft();
+    if (el && left != null) el.textContent = `${left}s`;
+    maybeAutoSubmitRansomNote();
   }
 
   function answeringPromptIsStale() {
@@ -3400,6 +4737,8 @@
   }
 
   function render() {
+    syncTheme();
+    syncRansomTheme();
     const active = document.activeElement;
     const typing = active && active.id === 'herd-answer';
     const typingChat = active && active.id === 'herd-chat';
@@ -3410,6 +4749,10 @@
     );
     const key = renderKey();
     const promptChanged = answeringPromptIsStale();
+    if (state._ransomDrag) {
+      lastRenderKey = key;
+      return;
+    }
     if (!promptChanged && editingSheet && (state.settingsOpen || state.overrideOpen)) {
       lastRenderKey = key;
       mountToast();
@@ -3456,7 +4799,7 @@
       return;
     }
 
-    if (onlyHerdPlayersChanged(lastRenderKey, key)) {
+    if (isHerd() && onlyHerdPlayersChanged(lastRenderKey, key)) {
       syncHerdViews();
       if (state.room?.phase === 'answering') patchAnsweringStatus();
       lastRenderKey = key;
@@ -3469,6 +4812,7 @@
 
     if (key === lastRenderKey) {
       if (state.room?.phase === 'answering') patchAnsweringStatus();
+      if (isRansom()) patchRansomTimer();
       mountToast();
       mountCowDock();
       flushChatBubbles();
@@ -3476,6 +4820,7 @@
     }
     lastRenderKey = key;
     state._herdKey = '';
+    syncTheme();
 
     if (state.screen === 'game') app.innerHTML = renderGame();
     else if (state.screen === 'host') app.innerHTML = renderHost();
@@ -3489,11 +4834,14 @@
     if (state.screen === 'menu' && state.inviteJoin) {
       document.getElementById('player-name')?.focus();
     }
+    if (state.screen === 'menu' && state.playFromDeviceOpen) {
+      document.getElementById('host-name')?.focus();
+    }
     if (typing && state.room?.phase === 'answering') {
       document.getElementById('herd-answer')?.focus();
     }
 
-    syncHerdViews();
+    if (isHerd()) syncHerdViews();
     mountCowDock();
     flushChatBubbles();
     if (state.room?.phase === 'answering' && answerTimerSecFromRoom()) startAnswerTimer();
@@ -3514,6 +4862,9 @@
         state.screen = 'menu';
         state.hostOpen = false;
         state.joinOpen = false;
+        state.playFromDevice = false;
+        state.playFromDeviceOpen = false;
+        state.deviceTipOpen = false;
         state.error = '';
         setUrl(gameUrl(gameId));
         render();
@@ -3534,6 +4885,16 @@
         render();
         return;
       }
+      const pieceBtn = event.target.closest('[data-piece-id]');
+      if (pieceBtn && pieceBtn.closest('[data-ransom-note="1"]')) {
+        if (state._ransomDragMoved) {
+          state._ransomDragMoved = false;
+          return;
+        }
+        state.ransomSelectedId = pieceBtn.getAttribute('data-piece-id') || '';
+        render();
+        return;
+      }
       const actionBtn = event.target.closest('[data-action]');
       if (!actionBtn) return;
       const action = actionBtn.getAttribute('data-action');
@@ -3543,34 +4904,82 @@
         if (axis) cycleCowLook(axis, dir);
         return;
       }
+      if (action === 'ransom-cycle') {
+        const axis = actionBtn.getAttribute('data-axis');
+        const dir = Number(actionBtn.getAttribute('data-dir')) || 1;
+        if (axis) cycleRansomLook(axis, dir);
+        return;
+      }
       if (action === 'toggle-host') {
         state.joinOpen = false;
         state.testOpen = false;
+        state.playFromDevice = false;
+        state.playFromDeviceOpen = false;
+        state.deviceTipOpen = false;
         state.error = '';
         state.hostOpen = !state.hostOpen;
         render();
-        document.getElementById('host-name')?.focus();
+        if (!isRansom()) document.getElementById('host-name')?.focus();
+      }
+      if (action === 'host-tv') {
+        state.joinOpen = false;
+        state.playFromDevice = false;
+        state.playFromDeviceOpen = false;
+        state.hostOpen = false;
+        state.error = '';
+        hostGame();
+        return;
+      }
+      if (action === 'toggle-play-device') {
+        state.joinOpen = false;
+        state.testOpen = false;
+        state.hostOpen = true;
+        state.error = '';
+        state.playFromDevice = true;
+        state.playFromDeviceOpen = !state.playFromDeviceOpen;
+        if (!state.playFromDeviceOpen) state.playFromDevice = false;
+        render();
+        if (state.playFromDeviceOpen) document.getElementById('host-name')?.focus();
+        return;
+      }
+      if (action === 'toggle-device-tip') {
+        state.deviceTipOpen = !state.deviceTipOpen;
+        render();
+        return;
       }
       if (action === 'toggle-test') {
-        if (!state.testAccess) return;
+        if (!isRansom() && !state.testAccess) return;
         state.hostOpen = false;
         state.joinOpen = false;
+        state.playFromDevice = false;
+        state.playFromDeviceOpen = false;
+        state.deviceTipOpen = false;
         state.error = '';
         state.testOpen = !state.testOpen;
         render();
         document.getElementById('test-name')?.focus();
       }
+      if (action === 'test-as-tv') {
+        state.testAsTv = true;
+        state.testAsHost = false;
+        if (Number(state.testBotCount) < 3) state.testBotCount = 3;
+        render();
+      }
       if (action === 'test-as-host') {
+        state.testAsTv = false;
         state.testAsHost = true;
         render();
       }
       if (action === 'test-as-player') {
+        state.testAsTv = false;
         state.testAsHost = false;
         render();
       }
       if (action === 'toggle-join') {
         state.hostOpen = false;
         state.testOpen = false;
+        state.playFromDevice = false;
+        state.playFromDeviceOpen = false;
         state.joinOpen = !state.joinOpen;
         if (state.joinOpen) state.inviteJoin = false;
         state.error = '';
@@ -3639,6 +5048,9 @@
         state.gameId = null;
         state.hostOpen = false;
         state.joinOpen = false;
+        state.playFromDevice = false;
+        state.playFromDeviceOpen = false;
+        state.deviceTipOpen = false;
         state.inviteJoin = false;
         state.code = '';
         state.error = '';
@@ -3647,6 +5059,11 @@
       }
       if (action === 'share-invite') shareInvite();
       if (action === 'start') startGame();
+      if (action === 'ransom-add') addRansomWord(actionBtn.getAttribute('data-word'));
+      if (action === 'ransom-submit') submitRansomNote();
+      if (action === 'ransom-vote') voteRansomNote(actionBtn.getAttribute('data-choice'));
+      if (action === 'ransom-next') ransomNext();
+      if (action === 'stream-tv-host') streamTvHost();
       if (action === 'moo') mooAt();
       if (action === 'again') playAgain();
       if (action === 'leave') leaveRoom();
@@ -3749,6 +5166,14 @@
         hostGame();
         return;
       }
+      const playDeviceForm = event.target.closest('[data-form="play-device"]');
+      if (playDeviceForm) {
+        event.preventDefault();
+        state.playFromDevice = true;
+        state.name = document.getElementById('host-name')?.value || state.name;
+        hostGame();
+        return;
+      }
       const testForm = event.target.closest('[data-form="test"]');
       if (testForm) {
         event.preventDefault();
@@ -3782,6 +5207,15 @@
       }
       if (event.target?.id === 'herd-answer') {
         state.answerDraft = event.target.value;
+      }
+      if (event.target?.id === 'ransom-filter') {
+        state.ransomFilter = event.target.value;
+        render();
+        const filter = document.getElementById('ransom-filter');
+        if (filter) {
+          filter.focus();
+          filter.setSelectionRange(filter.value.length, filter.value.length);
+        }
       }
       if (event.target?.dataset?.overrideId) {
         state.overrideGroups[event.target.dataset.overrideId] = event.target.value;
@@ -3853,6 +5287,69 @@
     });
     document.addEventListener('pointerup', clearMooPress);
     document.addEventListener('pointercancel', clearMooPress);
+
+    document.addEventListener('pointerdown', (event) => {
+      const piece = event.target.closest?.('[data-ransom-note="1"] [data-piece-id]');
+      const note = piece?.closest('[data-ransom-note="1"]');
+      if (!piece || !note) return;
+      const draft = ensureRansomDraft();
+      const item = draft?.pieces.find((row) => row.id === piece.getAttribute('data-piece-id'));
+      if (!item) return;
+      const rect = note.getBoundingClientRect();
+      state.ransomSelectedId = item.id;
+      state._ransomDragMoved = false;
+      state._ransomDrag = {
+        id: item.id,
+        startX: event.clientX,
+        startY: event.clientY,
+        dx: event.clientX - (rect.left + (item.x / 100) * rect.width),
+        dy: event.clientY - (rect.top + (item.y / 100) * rect.height),
+      };
+      piece.setPointerCapture?.(event.pointerId);
+      note.classList.add('is-dragging');
+      piece.classList.add('is-dragging');
+      event.preventDefault();
+    });
+    document.addEventListener('pointermove', (event) => {
+      const drag = state._ransomDrag;
+      if (!drag) return;
+      const note = document.querySelector('[data-ransom-note="1"]');
+      const draft = state.ransomDraft;
+      const item = draft?.pieces.find((row) => row.id === drag.id);
+      if (!note || !item) return;
+      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 3) {
+        state._ransomDragMoved = true;
+      }
+      const rect = note.getBoundingClientRect();
+      item.x = ((event.clientX - drag.dx - rect.left) / rect.width) * 100;
+      item.y = ((event.clientY - drag.dy - rect.top) / rect.height) * 100;
+      const el = note.querySelector(`[data-piece-id="${CSS.escape(drag.id)}"]`);
+      if (el) {
+        el.style.left = `${item.x}%`;
+        el.style.top = `${item.y}%`;
+      }
+      ransomRemoveZone()?.classList.toggle('is-hot', pointerOverRansomRemove(event));
+    });
+    const endDrag = (event) => {
+      const drag = state._ransomDrag;
+      if (!drag) return;
+      state._ransomDrag = null;
+      const draft = state.ransomDraft;
+      const item = draft?.pieces.find((row) => row.id === drag.id);
+      const droppedOnRemove = event?.type === 'pointerup' && pointerOverRansomRemove(event);
+      ransomRemoveZone()?.classList.remove('is-hot');
+      document.querySelector('[data-ransom-note="1"]')?.classList.remove('is-dragging');
+      if (droppedOnRemove) {
+        removeRansomPiece(drag.id);
+      } else if (item) {
+        item.x = Math.max(0, Math.min(88, item.x));
+        item.y = Math.max(0, Math.min(82, item.y));
+        scheduleRansomDraftSave();
+      }
+      render();
+    };
+    document.addEventListener('pointerup', endDrag);
+    document.addEventListener('pointercancel', endDrag);
   }
 
   async function boot() {
@@ -3861,6 +5358,7 @@
       if (!state.room && (state.screen === 'menu' || state.screen === 'picker')) render();
     });
     state.cowLook = loadStoredCowLook();
+    state.ransomLook = loadStoredRansomLook();
     const params = new URLSearchParams(location.search);
     const joinCode = (params.get('join') || params.get('room') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
     applyRoute();
