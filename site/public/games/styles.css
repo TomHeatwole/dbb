@@ -2392,11 +2392,19 @@ body.theme-ransom .join-hint {
   max-height: 9rem;
 }
 
-.ransom-play-bottom.has-scrolled-words .ransom-prompt-dock {
+.ransom-play.has-scrolled-words .ransom-prompt-dock {
   max-height: 0;
   opacity: 0;
   margin-bottom: -8px;
   pointer-events: none;
+}
+
+.ransom-play-top .ransom-prompt-dock {
+  margin: 8px 0 10px;
+}
+
+.ransom-play-top .prompt {
+  margin: 0;
 }
 
 .ransom-word-filter {
@@ -2636,14 +2644,41 @@ body.theme-ransom .brand.compact .prompt {
     font-size: 13px;
   }
 
+  body.has-ransom-writing .ransom-play-top .ransom-prompt-dock {
+    margin: 6px 0 8px;
+  }
+
+  body.has-ransom-writing .ransom-play-top .prompt {
+    font-size: clamp(16px, 4.6vw, 22px);
+    line-height: 1.12;
+    max-width: none;
+    margin: 0;
+  }
+
   body.has-ransom-writing .ransom-play-tools {
-    margin-top: 8px;
+    margin-top: 6px;
     gap: 6px;
   }
 
+  body.has-ransom-writing .ransom-remove-zone,
+  body.has-ransom-writing .ransom-play-tools .btn-host {
+    min-height: 26px;
+    height: 26px;
+    padding: 2px 8px;
+    border-width: 2px;
+    border-radius: 8px;
+    font-size: 11px;
+    letter-spacing: 0.03em;
+    box-shadow: 0 2px 0 var(--coral-dark);
+  }
+
   body.has-ransom-writing .ransom-remove-zone {
-    min-height: 42px;
-    font-size: 13px;
+    box-shadow: none;
+  }
+
+  body.has-ransom-writing .ransom-play-tools .btn-host:active {
+    transform: translateY(1px);
+    box-shadow: 0 1px 0 var(--coral-dark);
   }
 
   body.has-ransom-writing .ransom-play-bottom {
@@ -2662,13 +2697,6 @@ body.theme-ransom .brand.compact .prompt {
     background: var(--card);
     border-bottom: 3px solid #1b1410;
     border-radius: 22px 22px 0 0;
-  }
-
-  body.has-ransom-writing .ransom-play-bottom .prompt {
-    font-size: clamp(18px, 5.2vw, 26px);
-    line-height: 1.12;
-    max-width: none;
-    margin: 0;
   }
 
   body.has-ransom-writing .ransom-word-filter {

@@ -734,7 +734,7 @@
       const playTop = play.getBoundingClientRect().top + scrollY;
       const wordsStart = playTop + top.offsetHeight + 12;
       const intoWords = scrollY >= wordsStart - 16;
-      bottom.classList.toggle('has-scrolled-words', intoWords);
+      play.classList.toggle('has-scrolled-words', intoWords);
       play.classList.toggle('is-words-focus', intoWords);
     };
 
@@ -3575,6 +3575,9 @@
               <p class="kicker">Round ${room.round} · note ${(room.myMatchups || []).findIndex((match) => match.id === current.id) + 1} of 2</p>
               ${ransomTimerHtml()}
             </div>
+            <div class="ransom-prompt-dock">
+              <h1 class="prompt">${escapeHtml(current.prompt)}</h1>
+            </div>
             ${renderRansomNote(draft?.pieces || [], { interactive: true })}
             <div class="ransom-play-tools">
               <div class="ransom-remove-zone" data-ransom-remove="1">Remove</div>
@@ -3583,9 +3586,6 @@
           </div>
           <div class="ransom-play-bottom">
             <div class="ransom-words-sticky">
-              <div class="ransom-prompt-dock">
-                <h1 class="prompt">${escapeHtml(current.prompt)}</h1>
-              </div>
               <input id="ransom-filter" class="name-input ransom-word-filter" type="search" placeholder="Find a word" value="${escapeAttr(state.ransomFilter)}" />
             </div>
             <div class="ransom-word-bank" data-ransom-word-bank="1">
