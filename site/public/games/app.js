@@ -3733,6 +3733,23 @@
     await postAction('ransomNext');
   }
 
+  function ransomWordWidthPct(word) {
+    return Math.min(46, 9 + String(word || '').length * 2.7);
+  }
+
+  function nextRansomSlot(pieces, word) {
+    const width = ransomWordWidthPct(word);
+    if (!pieces.length) return { x: 6, y: 8 };
+    const last = pieces[pieces.length - 1];
+    let x = last.x + ransomWordWidthPct(last.word) + 2.4;
+    let y = last.y;
+    if (x + width > 94) {
+      x = 6;
+      y = last.y + 16;
+    }
+    return { x, y: Math.min(78, y) };
+  }
+
   function addRansomWord(word) {
     const draft = ensureRansomDraft();
     if (!draft || !word || draft.pieces.length >= 15) return;
@@ -3741,11 +3758,12 @@
     const used = draft.pieces.filter((piece) => piece.word === word).length;
     if (used >= available) return;
     const index = draft.pieces.length;
+    const slot = nextRansomSlot(draft.pieces, word);
     draft.pieces.push({
       id: `p${Date.now()}-${index}`,
       word,
-      x: 14 + (index % 4) * 18,
-      y: 18 + Math.floor(index / 4) * 20,
+      x: slot.x,
+      y: slot.y,
       r: ((index * 7) % 13) - 6,
     });
     state.ransomSelectedId = draft.pieces[draft.pieces.length - 1].id;

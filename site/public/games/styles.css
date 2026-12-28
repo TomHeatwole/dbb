@@ -2441,21 +2441,21 @@ body.theme-ransom .join-hint {
 .ransom-cut {
   position: absolute;
   display: inline-block;
-  border: 0.28cqw solid #1b1410;
+  border: 0.42cqw solid #1b1410;
   background: #fffdf6;
   color: #1b1410;
-  padding: 0.55cqw 1.1cqw;
-  font-size: 2.5cqw;
+  padding: 1.05cqw 1.9cqw;
+  font-size: 5cqw;
   line-height: 1;
   white-space: nowrap;
-  box-shadow: 0.28cqw 0.28cqw 0 rgba(0, 0, 0, 0.18);
+  box-shadow: 0.42cqw 0.42cqw 0 rgba(0, 0, 0, 0.18);
   cursor: grab;
   user-select: none;
   touch-action: none;
 }
 
 .ransom-cut.is-on {
-  outline: 0.42cqw solid #c81e1e;
+  outline: 0.55cqw solid #c81e1e;
 }
 
 .ransom-cut.is-dragging {
@@ -2464,9 +2464,9 @@ body.theme-ransom .join-hint {
 }
 
 .ransom-cut.is-suffix {
-  font-size: 2.1cqw;
-  padding: 0.42cqw 0.83cqw;
-  min-width: 3.9cqw;
+  font-size: 4.1cqw;
+  padding: 0.8cqw 1.45cqw;
+  min-width: 7.2cqw;
   text-align: center;
 }
 
@@ -2505,17 +2505,24 @@ body.theme-ransom .join-hint {
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
-  gap: 6px;
+  gap: 4px;
   max-height: 28vh;
   overflow: auto;
   margin-top: 8px;
 }
 
 .ransom-bank-word {
-  font-size: 15px;
-  padding: 6px 8px;
-  border-radius: 10px;
+  font-family: Nunito, "Trebuchet MS", sans-serif;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0;
+  line-height: 1.1;
+  padding: 4px 6px;
+  min-height: 0;
+  border-width: 2px;
+  border-radius: 8px;
   background: #fff;
+  box-shadow: none;
 }
 
 .ransom-bank-word.is-used {
@@ -2592,15 +2599,15 @@ body.theme-ransom .brand.compact .prompt {
   }
 
   .ransom-word-bank {
-    gap: 8px;
+    gap: 5px;
   }
 
   .ransom-bank-word {
-    font-size: 18px;
+    font-size: 13px;
     font-weight: 800;
-    padding: 11px 14px;
-    min-height: 44px;
-    border-radius: 12px;
+    padding: 6px 8px;
+    min-height: 30px;
+    border-radius: 8px;
     touch-action: manipulation;
   }
 
@@ -2674,18 +2681,18 @@ body.theme-ransom .brand.compact .prompt {
     max-height: none;
     overflow: visible;
     margin: 0;
-    padding: 10px 10px 16px;
+    padding: 8px 8px 14px;
     align-content: flex-start;
-    gap: 8px;
+    gap: 5px;
   }
 
   body.has-ransom-writing .ransom-bank-word {
-    font-size: 20px;
+    font-size: 13px;
     font-weight: 800;
-    line-height: 1.15;
-    padding: 13px 16px;
-    min-height: 48px;
-    border-radius: 12px;
+    line-height: 1.1;
+    padding: 6px 8px;
+    min-height: 30px;
+    border-radius: 8px;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
   }

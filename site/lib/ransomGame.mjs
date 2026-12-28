@@ -204,16 +204,37 @@ export function normalizeNote(raw, matchup, { draft = false } = {}) {
   return { pieces, submittedAt: new Date().toISOString() };
 }
 
+function ransomWordWidthPct(word) {
+  return Math.min(46, 9 + String(word || '').length * 2.7);
+}
+
+function nextRansomSlot(pieces, word) {
+  const width = ransomWordWidthPct(word);
+  if (!pieces.length) return { x: 6, y: 8 };
+  const last = pieces[pieces.length - 1];
+  let x = last.x + ransomWordWidthPct(last.word) + 2.4;
+  let y = last.y;
+  if (x + width > 94) {
+    x = 6;
+    y = last.y + 16;
+  }
+  return { x, y: Math.min(78, y) };
+}
+
 export function makeBotNote(words) {
   const pool = shuffle(words || []);
   const count = 4 + crypto.randomInt(0, 6);
-  const pieces = pool.slice(0, count).map((word, index) => ({
-    id: crypto.randomUUID(),
-    word,
-    x: 6 + (index % 5) * 18,
-    y: 12 + Math.floor(index / 5) * 28,
-    r: crypto.randomInt(-10, 11),
-  }));
+  const pieces = [];
+  pool.slice(0, count).forEach((word) => {
+    const slot = nextRansomSlot(pieces, word);
+    pieces.push({
+      id: crypto.randomUUID(),
+      word,
+      x: slot.x,
+      y: slot.y,
+      r: crypto.randomInt(-10, 11),
+    });
+  });
   return { pieces, submittedAt: new Date().toISOString() };
 }
 
