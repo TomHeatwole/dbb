@@ -45,6 +45,92 @@ export function fallbackRansomIntro(writeSec = 180) {
   return `You get two ransom notes this round, and both have to be finished in ${clock}. Build each note from the magazine words, then the TV will read them before everyone votes.`;
 }
 
+export function ransomLeaders(players) {
+  return [...(players || [])]
+    .sort((a, b) => Number(b.score || 0) - Number(a.score || 0) || String(a.name || '').localeCompare(String(b.name || '')))
+    .slice(0, 2)
+    .map((player) => ({
+      name: String(player.name || 'Player').trim() || 'Player',
+      score: Number(player.score) || 0,
+    }));
+}
+
+export function sanitizeRansomScoreboard(value) {
+  const text = String(value || '')
+    .replace(/\s+/g, ' ')
+    .replace(/^["'\s]+|["'\s]+$/g, '')
+    .trim();
+  if (!text) return '';
+  const sentences = text
+    .split(/(?<=[.!?])\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .slice(0, 2);
+  return sentences.join(' ');
+}
+
+export function fallbackRansomScoreboard(leaders, { finished } = {}) {
+  const top = Array.isArray(leaders) ? leaders.filter((row) => row?.name) : [];
+  if (!top.length) return finished ? 'That is the final scoreboard.' : 'Here are the scores.';
+  if (top.length === 1) {
+    return finished
+      ? `${top[0].name} finishes on top with ${top[0].score} points.`
+      : `${top[0].name} leads with ${top[0].score} points.`;
+  }
+  if (top[0].score === top[1].score) {
+    return `${top[0].name} and ${top[1].name} are tied at ${top[0].score} points.`;
+  }
+  return finished
+    ? `${top[0].name} wins with ${top[0].score} points. ${top[1].name} is next with ${top[1].score}.`
+    : `${top[0].name} leads with ${top[0].score} points. ${top[1].name} is second with ${top[1].score}.`;
+}
+
+export async function generateRansomScoreboard({ leaders, finished } = {}) {
+  const top = Array.isArray(leaders) ? leaders : [];
+  const fallback = fallbackRansomScoreboard(top, { finished });
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || !top.length) return fallback;
+
+  const nonce = crypto.randomBytes(4).toString('hex');
+  const board = top.map((row, index) => `${index + 1}. ${row.name}: ${row.score}`).join('\n');
+  const instruction = `You announce the Ransom party-game scoreboard out loud on the TV.
+Read ONLY the top two players and their scores. Do not mention anyone else.
+Keep it to 1 or 2 short sentences, under 35 words.
+Sound like a game-show host. No title, no quotes, no bullet points.
+Use a slightly different announcement style every time. Nonce: ${nonce}.`;
+  const user = `${finished ? 'This is the final scoreboard.' : 'This is the round scoreboard.'}\nTop two:\n${board}\nAnnounce them now.`;
+
+  const deadline = Date.now() + GEMINI_BUDGET_MS;
+  for (const model of GEMINI_MODELS) {
+    const left = deadline - Date.now();
+    if (left < 800) break;
+    try {
+      const res = await fetchWithTimeout(`${geminiUrlFor(model)}?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: instruction }] },
+          contents: [{ role: 'user', parts: [{ text: user }] }],
+          generationConfig: {
+            temperature: 1.2,
+            maxOutputTokens: 80,
+          },
+        }),
+      }, Math.min(GEMINI_TIMEOUT_MS, left));
+      if (!res.ok) continue;
+      const data = await res.json();
+      const text = data.candidates?.[0]?.content?.parts?.find((part) => part.text)?.text;
+      const clean = sanitizeRansomScoreboard(text);
+      if (clean && top.every((row) => clean.toLowerCase().includes(String(row.name).toLowerCase()))) {
+        return clean;
+      }
+    } catch {
+      // Try the next model, then fall back.
+    }
+  }
+  return fallback;
+}
+
 export async function generateRansomIntro({ writeSec = 180 } = {}) {
   const fallback = fallbackRansomIntro(writeSec);
   const apiKey = process.env.GEMINI_API_KEY;

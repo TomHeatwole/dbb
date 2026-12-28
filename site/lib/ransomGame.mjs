@@ -4,10 +4,11 @@
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { fallbackRansomScoreboard, ransomLeaders } from './ransomIntro.mjs';
 
 export const RANSOM_MIN_PLAYERS = 3;
 export const RANSOM_ROUNDS = 3;
-export const RANSOM_WORD_COUNT = 100;
+export const RANSOM_WORD_COUNT = 150;
 export const RANSOM_MAX_PIECES = 15;
 export const RANSOM_WRITE_MS = 180_000;
 export const RANSOM_WRITE_SEC_DEFAULT = 180;
@@ -18,7 +19,7 @@ export const RANSOM_READ_MS = 90_000;
 export const RANSOM_VOTE_MS = 30_000;
 export const RANSOM_HEART_POINTS = 5;
 export const RANSOM_REVEAL_MS = 11_000;
-export const RANSOM_SCOREBOARD_MS = 7_000;
+export const RANSOM_SCOREBOARD_MS = 10_000;
 export const RANSOM_MASK_COUNT = 6;
 export const RANSOM_COLOR_COUNT = 5;
 export const RANSOM_OUTFIT_COUNT = 4;
@@ -72,19 +73,19 @@ function dealSuffixes() {
 }
 
 export function dealWords() {
-  const glue = [];
-  const gluePool = WORD_BANK.glue;
-  while (glue.length < 16) {
-    glue.push(gluePool[glue.length % gluePool.length]);
+  const glueCount = 32;
+  const glue = take(WORD_BANK.glue, glueCount);
+  while (glue.length < glueCount && WORD_BANK.glue.length) {
+    glue.push(WORD_BANK.glue[glue.length % WORD_BANK.glue.length]);
   }
   const suffixes = dealSuffixes();
   const bag = [
     ...glue,
-    ...take(WORD_BANK.adjectives, 24),
-    ...take(WORD_BANK.nouns, 28 - suffixes.length),
-    ...take(WORD_BANK.verbs, 14),
-    ...take(WORD_BANK.funny, 12),
-    ...take(WORD_BANK.nsfw, 6),
+    ...take(WORD_BANK.adjectives, 34),
+    ...take(WORD_BANK.nouns, 40 - suffixes.length),
+    ...take(WORD_BANK.verbs, 20),
+    ...take(WORD_BANK.funny, 16),
+    ...take(WORD_BANK.nsfw, 8),
     ...suffixes,
   ];
   while (bag.length < RANSOM_WORD_COUNT) {
@@ -150,6 +151,27 @@ export function setRansomIntroText(game, introText) {
     ...game,
     introText: text,
     introReady: true,
+  };
+}
+
+export function clearRansomScoreboardSpeech(game) {
+  return {
+    ...game,
+    scoreboardText: '',
+    scoreboardReady: false,
+  };
+}
+
+export function setRansomScoreboardText(game, scoreboardText) {
+  if (!game || (game.phase !== 'scoreboard' && game.phase !== 'finished')) return game;
+  const text = String(scoreboardText || '').trim();
+  if (!text) return game;
+  return {
+    ...game,
+    scoreboardText: text,
+    scoreboardReady: true,
+    phaseStartedAt: game.phase === 'scoreboard' ? new Date().toISOString() : game.phaseStartedAt,
+    phaseMs: game.phase === 'scoreboard' ? RANSOM_SCOREBOARD_MS : game.phaseMs,
   };
 }
 
@@ -321,13 +343,6 @@ export function allVotesIn(game, playerIds) {
   return voters.every((id) => match.votes?.[id]);
 }
 
-export function allHeartsDone(game, playerIds) {
-  const match = game.matchups?.[game.voteIndex];
-  if (!match) return true;
-  const voters = matchupVoters(match, seatedRansomIds(game, playerIds));
-  return voters.every((id) => match.heartsDone?.[id]);
-}
-
 export function heartCounts(match) {
   const [a, b] = match?.playerIds || [];
   let aHearts = 0;
@@ -457,12 +472,10 @@ export function publicRansomView(game, ident, players) {
           game.phase === 'voting'
           && game.voteOpen
           && youId
-          && voteMatch.votes?.[youId]
-          && !voteMatch.heartsDone?.[youId],
+          && voteMatch.votes?.[youId],
         ),
         yourVote: youId ? voteMatch.votes?.[youId] || null : null,
         yourHearts: youId ? (voteMatch.hearts?.[youId] || []) : [],
-        heartsDone: Boolean(youId && voteMatch.heartsDone?.[youId]),
         voteCount: game.phase === 'voting' || reveal
           ? matchupVoters(voteMatch, seatedRansomIds(game, playerIds)).filter((id) => voteMatch.votes?.[id]).length
           : 0,
@@ -473,6 +486,14 @@ export function publicRansomView(game, ident, players) {
       }
       : null,
     winnerId: game.winnerId || null,
+    scoreboardText: game.phase === 'scoreboard' || game.phase === 'finished'
+      ? String(game.scoreboardText || '').trim()
+      : '',
+    scoreboardReady: Boolean(
+      (game.phase === 'scoreboard' || game.phase === 'finished')
+      && game.scoreboardReady
+      && game.scoreboardText,
+    ),
   };
 }
 
@@ -493,6 +514,15 @@ export function tickDeadlines(game, players, now = Date.now()) {
     }
     if (now < started + Number(game.phaseMs || RANSOM_INTRO_MS)) return game;
     return finishRansomIntro(game, players);
+  }
+  if (game.phase === 'scoreboard' && !game.scoreboardReady) {
+    if (now >= started + 8_000) {
+      return setRansomScoreboardText(
+        game,
+        fallbackRansomScoreboard(ransomLeaders(players), { finished: false }),
+      );
+    }
+    return game;
   }
   if (game.phase === 'voting' && !game.voteOpen) {
     if (now < started + Number(game.phaseMs || RANSOM_READ_MS)) return game;
@@ -538,6 +568,8 @@ export function advancePhase(game, players, { timedOut } = {}) {
       next.phase = 'scoreboard';
       next.phaseStartedAt = new Date().toISOString();
       next.phaseMs = RANSOM_SCOREBOARD_MS;
+      next.scoreboardText = '';
+      next.scoreboardReady = false;
       return next;
     }
     if (timedOut) {
@@ -547,7 +579,7 @@ export function advancePhase(game, players, { timedOut } = {}) {
         }
       });
     }
-    if ((!allVotesIn(next, playerIds) || !allHeartsDone(next, playerIds)) && !timedOut) return game;
+    if (!allVotesIn(next, playerIds) && !timedOut) return game;
     match.result = scoreMatchup(match, next.round);
     next.phase = 'reveal';
     next.phaseStartedAt = new Date().toISOString();
@@ -565,6 +597,8 @@ export function advancePhase(game, players, { timedOut } = {}) {
     next.phase = 'scoreboard';
     next.phaseStartedAt = new Date().toISOString();
     next.phaseMs = RANSOM_SCOREBOARD_MS;
+    next.scoreboardText = '';
+    next.scoreboardReady = false;
     return next;
   }
 
@@ -575,6 +609,8 @@ export function advancePhase(game, players, { timedOut } = {}) {
       next.winnerId = winner?.id || null;
       next.phaseStartedAt = new Date().toISOString();
       next.phaseMs = 0;
+      next.scoreboardText = '';
+      next.scoreboardReady = false;
       return next;
     }
     return startRansomRound(players, next);
@@ -616,10 +652,9 @@ export function tickBots(game, players, now = Date.now()) {
         if (bot && !match.votes[id]) {
           match.votes[id] = match.playerIds[crypto.randomInt(0, match.playerIds.length)];
         }
-        if (bot && match.votes[id] && !match.heartsDone?.[id]) {
+        if (bot && match.votes[id] && !match.hearts?.[id]) {
           const liked = (match.playerIds || []).filter(() => crypto.randomInt(0, 2) === 1);
           match.hearts = { ...(match.hearts || {}), [id]: liked };
-          match.heartsDone = { ...(match.heartsDone || {}), [id]: true };
         }
       });
     }

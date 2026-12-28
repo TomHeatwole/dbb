@@ -13,7 +13,8 @@ module.exports = function setupProxy(app) {
   // Hwang Dynasty SPA. CRA serves /games/index.html, but /games itself needs this.
   app.get(['/games', '/games/', '/games/:gameId', '/games/:gameId/'], (req, res, next) => {
     if (req.params.gameId && /\./.test(req.params.gameId)) return next();
-    res.sendFile(path.join(__dirname, '..', 'public', 'games', 'index.html'));
+    const file = req.params.gameId === 'ransom' ? 'ransom.html' : 'index.html';
+    res.sendFile(path.join(__dirname, '..', 'public', 'games', file));
   });
 
   app.use(

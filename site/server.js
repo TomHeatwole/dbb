@@ -219,7 +219,8 @@ async function main() {
 
   app.get(['/games', '/games/', '/games/:gameId', '/games/:gameId/'], (req, res, next) => {
     if (req.params.gameId && /\./.test(req.params.gameId)) return next();
-    return res.sendFile(path.join(buildDir, 'games', 'index.html'));
+    const file = req.params.gameId === 'ransom' ? 'ransom.html' : 'index.html';
+    return res.sendFile(path.join(buildDir, 'games', file));
   });
 
   app.post('/api/onboard', async (req, res) => {

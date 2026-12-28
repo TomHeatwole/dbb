@@ -39,7 +39,6 @@ import {
   advancePhase,
   allNotesIn,
   allVotesIn,
-  allHeartsDone,
   clampRansomWriteSec,
   matchupVoters,
   normalizeNote,
@@ -51,12 +50,19 @@ import {
   ransomLookFromRow,
   ransomWriteSec,
   setRansomIntroText,
+  setRansomScoreboardText,
   startRansomIntro,
   startRansomRound,
   tickBots as tickRansomBots,
   tickDeadlines as tickRansomDeadlines,
 } from './ransomGame.mjs';
-import { fallbackRansomIntro, generateRansomIntro } from './ransomIntro.mjs';
+import {
+  fallbackRansomIntro,
+  fallbackRansomScoreboard,
+  generateRansomIntro,
+  generateRansomScoreboard,
+  ransomLeaders,
+} from './ransomIntro.mjs';
 
 const TARGET_SCORE_MIN = 3;
 const TARGET_SCORE_MAX = 20;
@@ -1608,6 +1614,39 @@ async function beginRansomIntro(sql, code, prev) {
   await fillRansomIntro(sql, code, parseState(room));
 }
 
+const ransomScoreboardFills = new Set();
+
+async function fillRansomScoreboard(sql, code, game, players) {
+  if (!game || (game.phase !== 'scoreboard' && game.phase !== 'finished') || game.scoreboardReady) {
+    return game;
+  }
+  if (ransomScoreboardFills.has(code)) return game;
+  ransomScoreboardFills.add(code);
+  try {
+    return await fillRansomScoreboardNow(sql, code, game, players);
+  } finally {
+    ransomScoreboardFills.delete(code);
+  }
+}
+
+async function fillRansomScoreboardNow(sql, code, game, players) {
+  const leaders = ransomLeaders(players);
+  const finished = game.phase === 'finished';
+  const scoreboardText = await generateRansomScoreboard({ leaders, finished });
+  const latestRoom = await loadRoom(sql, code);
+  const latest = parseState(latestRoom);
+  if (!latest || (latest.phase !== 'scoreboard' && latest.phase !== 'finished') || latest.scoreboardReady) {
+    return latest;
+  }
+  if (latest.phase !== game.phase) return latest;
+  const next = setRansomScoreboardText(
+    latest,
+    scoreboardText || fallbackRansomScoreboard(leaders, { finished }),
+  );
+  await saveRoomState(sql, code, latest.phase === 'finished' ? 'finished' : 'scoreboard', next);
+  return next;
+}
+
 async function tickRansomRoom(sql, room, players) {
   let current = room;
   let game = parseState(current);
@@ -1641,6 +1680,7 @@ async function tickRansomRoom(sql, room, players) {
       await saveRoomState(sql, current.code, botNext.phase, botNext);
       current = await loadRoom(sql, current.code);
       game = parseState(current);
+      if (!game) return current;
     }
   }
 
@@ -1650,7 +1690,8 @@ async function tickRansomRoom(sql, room, players) {
     await saveRoomState(sql, current.code, advanced.phase, advanced);
     current = await loadRoom(sql, current.code);
     game = parseState(current);
-  } else if (game.phase === 'voting' && allVotesIn(game, ids) && allHeartsDone(game, ids)) {
+    if (!game) return current;
+  } else if (game.phase === 'voting' && allVotesIn(game, ids)) {
     const advanced = advancePhase(game, players);
     await applyRansomDelta(sql, players, advanced.pendingDelta);
     advanced.pendingDelta = null;
@@ -1658,6 +1699,7 @@ async function tickRansomRoom(sql, room, players) {
     current = await loadRoom(sql, current.code);
     game = parseState(current);
     players = await loadPlayers(sql, current.code);
+    if (!game) return current;
   }
 
   const timed = tickRansomDeadlines(game, players);
@@ -1667,6 +1709,13 @@ async function tickRansomRoom(sql, room, players) {
       timed.pendingDelta = null;
     }
     await saveRoomState(sql, current.code, timed.phase === 'finished' ? 'finished' : timed.phase, timed);
+    current = await loadRoom(sql, current.code);
+    game = parseState(current);
+    players = await loadPlayers(sql, current.code);
+    if (!game) return current;
+  }
+  if (game && (game.phase === 'scoreboard' || game.phase === 'finished') && !game.scoreboardReady) {
+    await fillRansomScoreboard(sql, current.code, game, players);
     current = await loadRoom(sql, current.code);
   }
   return current;
@@ -1735,7 +1784,6 @@ async function handleVoteNote(req, res, sql) {
   }
   match.votes = { ...(match.votes || {}), [gate.ident.player.id]: choice };
   match.hearts = { ...(match.hearts || {}) };
-  match.heartsDone = { ...(match.heartsDone || {}) };
   await saveRoomState(sql, gate.code, 'voting', game);
   const room = await loadRoom(sql, gate.code);
   return json(res, 200, await snapshot(sql, room, gate.token, 0));
@@ -1758,22 +1806,16 @@ async function handleHeartNote(req, res, sql) {
     return json(res, 403, { error: 'You sat this matchup out' });
   }
   if (!match.votes?.[voterId]) return json(res, 409, { error: 'Vote first, then heart the notes you liked' });
-  if (match.heartsDone?.[voterId]) return json(res, 409, { error: 'Hearts are locked' });
 
   match.hearts = { ...(match.hearts || {}) };
-  match.heartsDone = { ...(match.heartsDone || {}) };
-  if (body.done === true || body.done === 'true' || body.done === 1) {
-    match.heartsDone[voterId] = true;
-  } else {
-    const authorId = String(body.authorId || '');
-    if (!(match.playerIds || []).includes(authorId)) {
-      return json(res, 400, { error: 'Pick a note to heart' });
-    }
-    const current = Array.isArray(match.hearts[voterId]) ? [...match.hearts[voterId]] : [];
-    match.hearts[voterId] = current.includes(authorId)
-      ? current.filter((id) => id !== authorId)
-      : [...current, authorId];
+  const authorId = String(body.authorId || '');
+  if (!(match.playerIds || []).includes(authorId)) {
+    return json(res, 400, { error: 'Pick a note to heart' });
   }
+  const current = Array.isArray(match.hearts[voterId]) ? [...match.hearts[voterId]] : [];
+  match.hearts[voterId] = current.includes(authorId)
+    ? current.filter((id) => id !== authorId)
+    : [...current, authorId];
   await saveRoomState(sql, gate.code, 'voting', game);
   const room = await loadRoom(sql, gate.code);
   return json(res, 200, await snapshot(sql, room, gate.token, 0));
@@ -1794,7 +1836,12 @@ async function handleRansomNext(req, res, sql) {
     advanced.pendingDelta = null;
   }
   await saveRoomState(sql, gate.code, advanced.phase === 'finished' ? 'finished' : advanced.phase, advanced);
-  const room = await loadRoom(sql, gate.code);
+  let room = await loadRoom(sql, gate.code);
+  const nextGame = parseState(room);
+  if (nextGame && (nextGame.phase === 'scoreboard' || nextGame.phase === 'finished') && !nextGame.scoreboardReady) {
+    await fillRansomScoreboard(sql, gate.code, nextGame, players);
+    room = await loadRoom(sql, gate.code);
+  }
   return json(res, 200, await snapshot(sql, room, gate.token, 0));
 }
 

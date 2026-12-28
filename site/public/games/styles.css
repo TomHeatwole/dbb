@@ -2537,7 +2537,7 @@ body.theme-ransom .join-hint {
   flex-wrap: wrap;
   align-content: flex-start;
   gap: 4px;
-  max-height: 28vh;
+  max-height: 34vh;
   overflow: auto;
   margin-top: 8px;
 }
@@ -2864,4 +2864,50 @@ body.theme-ransom .brand.compact .prompt {
     opacity: 1;
     transform: none;
   }
+}
+
+.ransom-score-collect {
+  display: grid;
+  gap: 8px;
+  width: min(720px, 100%);
+  margin: 14px auto 0;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+.ransom-score-collect.is-on {
+  opacity: 1;
+  transform: none;
+}
+
+.ransom-score-collect-row.is-winner {
+  box-shadow: 0 0 0 3px #c81e1e;
+}
+
+.ransom-score-collect-pts {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.ransom-score-collect-pts em {
+  font-style: normal;
+  font-family: "Lilita One", Impact, sans-serif;
+  font-size: 1.15em;
+  color: #c81e1e;
+}
+
+.ransom-vote-stage .lede {
+  text-align: center;
+}
+
+.ransom-score-collect-row.is-collecting b {
+  color: #c81e1e;
+  transform: scale(1.08);
+  transition: transform 0.12s ease;
+}
+
+.ransom-score-collect-row.is-done b {
+  color: #1d5c32;
 }

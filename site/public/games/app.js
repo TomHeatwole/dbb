@@ -79,6 +79,7 @@
     ransomHostPage: '',
     ransomHostMatchId: '',
     ransomIntroStarted: false,
+    ransomScoreboardSpoken: '',
     ransomRevealTick: 0,
     ransomTvPulse: '',
     streamHost: false,
@@ -110,7 +111,7 @@
   let ransomTheme = null;
   let ransomRevealTimer = null;
   let ransomTvPulseTimer = 0;
-  let ransomRevealSfx = { matchId: '', a: 0, b: 0, settled: false };
+  let ransomRevealSfx = { matchId: '', a: 0, b: 0, settled: false, collecting: false, shown: 0 };
   let mooBag = [];
   let mooBagLong = null;
   let lastMooVariant = -1;
@@ -371,6 +372,29 @@
     return `<span class="ransom-portrait ${sizeClass}">${criminalSvg(playerRansomLook(player))}</span>`;
   }
 
+  function setMetaContent(selector, content) {
+    const el = document.head.querySelector(selector);
+    if (el) el.setAttribute('content', content);
+  }
+
+  function syncGameShareMeta(game) {
+    const title = `Join my game of ${game.name}`;
+    const image = game.id === 'ransom'
+      ? 'https://www.hwangdynasty.com/games/og-ransom.png'
+      : 'https://www.hwangdynasty.com/games/og-herd.png';
+    const url = `https://www.hwangdynasty.com/games/${game.id}`;
+    setMetaContent('meta[name="description"]', title);
+    setMetaContent('meta[property="og:title"]', title);
+    setMetaContent('meta[property="og:description"]', title);
+    setMetaContent('meta[property="og:image"]', image);
+    setMetaContent('meta[property="og:image:secure_url"]', image);
+    setMetaContent('meta[property="og:url"]', url);
+    setMetaContent('meta[property="og:site_name"]', game.name);
+    setMetaContent('meta[name="twitter:title"]', title);
+    setMetaContent('meta[name="twitter:description"]', title);
+    setMetaContent('meta[name="twitter:image"]', image);
+  }
+
   function syncTheme() {
     const ransom = isRansom() && state.screen !== 'picker';
     document.body.classList.toggle('theme-ransom', ransom);
@@ -382,6 +406,7 @@
     document.title = state.room?.code
       ? `${game.name} · ${state.room.code}`
       : `Join my game of ${game.name}`;
+    syncGameShareMeta(game);
   }
 
   function youId() {
@@ -872,7 +897,7 @@
 
   function syncRansomTvCues(room, prevRoom) {
     if (!ransomTvCanCue() || !prevRoom) {
-      ransomRevealSfx = { matchId: '', a: 0, b: 0, settled: false };
+      ransomRevealSfx = { matchId: '', a: 0, b: 0, settled: false, collecting: false, shown: 0 };
       return;
     }
     if ((room.players || []).length > (prevRoom.players || []).length) cueRansomTv('join');
@@ -886,7 +911,7 @@
     ) cueRansomTv('vote');
     if (room.phase === 'scoreboard' && prevRoom.phase !== 'scoreboard') cueRansomTv('score');
     if (room.phase === 'finished' && prevRoom.phase !== 'finished') cueRansomTv('finish');
-    if (room.phase !== 'reveal') ransomRevealSfx = { matchId: '', a: 0, b: 0, settled: false };
+    if (room.phase !== 'reveal') ransomRevealSfx = { matchId: '', a: 0, b: 0, settled: false, collecting: false, shown: 0 };
   }
 
   function syncRansomRevealSfx(room) {
@@ -894,8 +919,10 @@
     const match = room.voteMatch;
     const a = ransomRevealShownVotes(match.result?.aVotes, 'a');
     const b = ransomRevealShownVotes(match.result?.bVotes, 'b');
+    const collecting = ransomRevealScoreProgress(match) > 0;
+    const shown = ransomRevealShownScoreTotal(match);
     if (ransomRevealSfx.matchId !== match.id) {
-      ransomRevealSfx = { matchId: match.id, a, b, settled: ransomRevealSettled(match) };
+      ransomRevealSfx = { matchId: match.id, a, b, settled: ransomRevealSettled(match), collecting, shown };
       return;
     }
     if (a > ransomRevealSfx.a || b > ransomRevealSfx.b) playRansomTvSfx('stamp');
@@ -903,7 +930,11 @@
       const tied = (Number(match.result?.aVotes) || 0) === (Number(match.result?.bVotes) || 0);
       cueRansomTv(tied ? 'tie' : 'winner');
     }
-    ransomRevealSfx = { matchId: match.id, a, b, settled: ransomRevealSettled(match) };
+    if (!ransomRevealSfx.collecting && collecting) playRansomTvSfx('score');
+    else if (collecting && shown > ransomRevealSfx.shown) {
+      tone({ freq: 360 + Math.min(240, (shown - ransomRevealSfx.shown) * 2), dur: 0.05, type: 'triangle', gain: 0.022 });
+    }
+    ransomRevealSfx = { matchId: match.id, a, b, settled: ransomRevealSettled(match), collecting, shown };
   }
 
   function mooAudioUrl(index) {
@@ -1673,6 +1704,7 @@
 
     playIncomingMoos(room.moos);
     syncRansomHostShow(room, prevPhase);
+    syncRansomScoreboardSpeech(room);
     syncRansomTheme();
     syncRansomTvCues(room, prevRoom);
     if (isRansom() && room.phase === 'reveal') startRansomRevealClock();
@@ -2490,7 +2522,7 @@
           <li><strong>Join from phones.</strong> Players go to ${escapeHtml(location.host)}/games/ransom, enter the room code, and pick a name. Need at least 3 players.</li>
           <li><strong>Two prompts each round.</strong> You are paired against two other people. You and your opponent get the same prompt and the same pile of magazine words. The host sets how long you have to finish both notes.</li>
           <li><strong>Build a ransom note.</strong> Tap words onto the note, then drag them around. You can overlap pieces. Drag a word onto Remove to take it off. Up to 15 words. If time runs out, whatever is on the note gets used.</li>
-          <li><strong>Vote.</strong> The TV reads the prompt, then Note A, then Note B. After that, both notes stay up for 30 seconds. Everyone who did not write them votes. More votes means more points. After you vote, heart any notes you liked — each heart is 5 extra points. Later rounds are worth more. Default is 3 rounds.</li>
+          <li><strong>Vote.</strong> The TV reads the prompt, then Note A, then Note B. After that, both notes stay up for 30 seconds. Everyone who did not write them votes. More votes means more points. After you vote, you can optionally heart a note while waiting for everyone else. Each heart is 5 extra points. Later rounds are worth more. Default is 3 rounds.</li>
         </ol>
         <ul class="howto-tips">
           <li><strong>Play from this device</strong> is a fallback if you cannot put a host screen on a TV. It works, but the shared view will be cramped.</li>
@@ -3347,12 +3379,8 @@
   }
 
   function ransomHeartButton(match, authorId) {
-    if (!match?.canHeart && !match?.heartsDone) return '';
-    if (!match?.yourVote && !match?.heartsDone) return '';
+    if (!match?.canHeart || !match?.yourVote) return '';
     const on = (match.yourHearts || []).includes(authorId);
-    if (match.heartsDone) {
-      return on ? `<p class="ransom-heart-btn is-on" aria-hidden="true">♥ Hearted</p>` : '';
-    }
     return `
       <button
         class="ransom-heart-btn ${on ? 'is-on' : ''}"
@@ -3387,11 +3415,75 @@
     `;
   }
 
+  function ransomRevealScoreDelay(match) {
+    const a = Number(match?.result?.aVotes) || 0;
+    const b = Number(match?.result?.bVotes) || 0;
+    return 900 + Math.max(a, 1) * 220 + Math.max(b, 1) * 220 + 450;
+  }
+
+  function ransomRevealScoreProgress(match) {
+    if (!ransomRevealSettled(match)) return 0;
+    const elapsed = ransomRevealElapsed() - ransomRevealScoreDelay(match);
+    if (elapsed <= 0) return 0;
+    return Math.min(1, elapsed / 1800);
+  }
+
+  function ransomRevealAuthorScore(playerId, match) {
+    const player = ransomPlayerById(playerId);
+    const end = Number(player?.score) || 0;
+    const delta = Math.max(0, Number(match?.result?.delta?.[playerId]) || 0);
+    const start = Math.max(0, end - delta);
+    const t = ransomRevealScoreProgress(match);
+    const eased = 1 - (1 - t) * (1 - t);
+    return {
+      start,
+      end,
+      delta,
+      shown: Math.round(start + (end - start) * eased),
+      collecting: t > 0 && t < 1 && delta > 0,
+      done: t >= 1,
+    };
+  }
+
+  function ransomRevealShownScoreTotal(match) {
+    const [leftId, rightId] = match?.playerIds || [];
+    return ransomRevealAuthorScore(leftId, match).shown + ransomRevealAuthorScore(rightId, match).shown;
+  }
+
+  function ransomRevealScoreHtml(match) {
+    if (!ransomRevealSettled(match)) return '';
+    const progress = ransomRevealScoreProgress(match);
+    const [leftId, rightId] = match?.playerIds || [];
+    return `
+      <div class="ransom-score-collect ${progress > 0 ? 'is-on' : ''}">
+        ${[leftId, rightId].map((id) => {
+          const player = ransomPlayerById(id);
+          const score = ransomRevealAuthorScore(id, match);
+          const won = match?.result?.winnerId === id;
+          return `
+            <div class="score-line ransom-score-collect-row ${won ? 'is-winner' : ''} ${score.collecting ? 'is-collecting' : ''} ${score.done && score.delta ? 'is-done' : ''}">
+              <span class="ransom-score-name">${ransomPortrait(player, 'is-small')}${escapeHtml(player?.name || 'Player')}</span>
+              <span class="ransom-score-collect-pts">
+                ${score.delta && progress > 0 ? `<em>+${score.delta}</em>` : ''}
+                <b>${score.shown}</b>
+              </span>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
   function ransomRevealFooter(match) {
     if (!ransomRevealSettled(match)) return 'Counting the votes…';
     const a = Number(match?.result?.aVotes) || 0;
     const b = Number(match?.result?.bVotes) || 0;
-    if (a === b) return 'It is a tie';
+    const winner = ransomPlayerById(match?.result?.winnerId);
+    const resultLine = a === b ? 'It is a tie' : `${winner?.name || 'Winner'} wins`;
+    if (!ransomHostTv()) return a === b ? 'It is a tie' : 'Points awarded';
+    const progress = ransomRevealScoreProgress(match);
+    if (progress <= 0) return resultLine;
+    if (progress < 1) return 'Collecting points…';
     return 'Points awarded';
   }
 
@@ -3499,6 +3591,29 @@
     await openRansomVoteWindow();
   }
 
+  async function runRansomScoreboardSpeech(text, key) {
+    stopRansomHostShow();
+    const token = ++ransomShowToken;
+    if (typeof window.prefetchSpeech === 'function') {
+      window.prefetchSpeech(text, { direction: 'dramatic game show host, clear and punchy' }).catch(() => {});
+    }
+    if (!(await pauseBeforeRansomRead(token))) return;
+    if (state.ransomScoreboardSpoken !== key) return;
+    await speakRansomLine(text, 'dramatic game show host, clear and punchy', token);
+  }
+
+  function syncRansomScoreboardSpeech(room) {
+    if (!ransomHostTv() || (room?.phase !== 'scoreboard' && room?.phase !== 'finished')) {
+      state.ransomScoreboardSpoken = '';
+      return;
+    }
+    if (!room.scoreboardReady || !room.scoreboardText) return;
+    const key = `${room.code}:${room.phase}:${room.round}:${room.scoreboardText}`;
+    if (state.ransomScoreboardSpoken === key) return;
+    state.ransomScoreboardSpoken = key;
+    runRansomScoreboardSpeech(room.scoreboardText, key).catch(() => {});
+  }
+
   async function runRansomHostIntro(text) {
     const token = ++ransomShowToken;
     state.ransomHostPage = 'intro';
@@ -3526,7 +3641,11 @@
       return;
     }
     if (!ransomHostTv() || room?.phase !== 'voting' || !room.voteMatch?.id) {
-      if (state.ransomHostPage || state.ransomHostMatchId || state.ransomIntroStarted) stopRansomHostShow();
+      if (
+        room?.phase !== 'scoreboard'
+        && room?.phase !== 'finished'
+        && (state.ransomHostPage || state.ransomHostMatchId || state.ransomIntroStarted)
+      ) stopRansomHostShow();
       return;
     }
     if (state.ransomHostMatchId === room.voteMatch.id && state.ransomHostPage) return;
@@ -3643,6 +3762,7 @@
           ${phase === 'voting' && room.voteOpen ? ransomTimerHtml() : ''}
           ${renderRansomHostVotePair(match, phase)}
           ${phase === 'voting' ? ransomVoteInboxHtml(match) : ''}
+          ${phase === 'reveal' ? ransomRevealScoreHtml(match) : ''}
           <p class="lede">${phase === 'voting' ? 'Votes stay secret until the reveal.' : ransomRevealFooter(match)}</p>
           <button class="btn-ghost" data-action="ransom-next" type="button">${phase === 'voting' ? 'Skip voting' : 'Next'}</button>
         </section>
@@ -3782,8 +3902,7 @@
               ${phase === 'reveal' ? ransomRevealVoteHtml(match, 'b') : ''}
             </div>
           </div>
-          <p class="lede">${phase === 'reveal' ? ransomRevealFooter(match) : phase === 'voting' && !room.voteOpen ? 'The TV is reading the notes.' : canVote ? 'Tap the note you like better.' : canHeart ? 'Vote locked. Heart any notes you liked — each heart is 5 points.' : match?.yourVote ? 'Hearts locked. Look at the TV.' : 'You wrote one of these. No voting.'}</p>
-          ${canHeart ? `<button class="btn-host" data-action="ransom-hearts-done" type="button" ${state.busy ? 'disabled' : ''}>Done with hearts</button>` : ''}
+          <p class="lede">${phase === 'reveal' ? ransomRevealFooter(match) : phase === 'voting' && !room.voteOpen ? 'The TV is reading the notes.' : canVote ? 'Tap the note you like better.' : canHeart ? 'Vote locked. While you wait, you can heart a note for 5 points.' : match?.yourVote ? 'Vote locked. Look at the TV.' : 'You wrote one of these. No voting.'}</p>
         </section>
       `;
     }
@@ -3892,26 +4011,6 @@
         code: state.room.code,
         token: state.token,
         authorId,
-      });
-      applyRoom(data.room);
-    } catch (e) {
-      setToast(e.message);
-    } finally {
-      state.busy = false;
-      render();
-    }
-  }
-
-  async function finishRansomHearts() {
-    if (!state.room?.code) return;
-    state.busy = true;
-    render();
-    try {
-      const data = await api('POST', {
-        action: 'heartNote',
-        code: state.room.code,
-        token: state.token,
-        done: true,
       });
       applyRoom(data.room);
     } catch (e) {
@@ -5360,7 +5459,6 @@
       if (action === 'ransom-submit') submitRansomNote();
       if (action === 'ransom-vote') voteRansomNote(actionBtn.getAttribute('data-choice'));
       if (action === 'ransom-heart') heartRansomNote(actionBtn.getAttribute('data-author-id'));
-      if (action === 'ransom-hearts-done') finishRansomHearts();
       if (action === 'ransom-next') ransomNext();
       if (action === 'stream-tv-host') streamTvHost();
       if (action === 'moo') mooAt();

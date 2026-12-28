@@ -4,7 +4,11 @@
     "his", "her", "our", "is", "are", "was", "be", "it", "this", "that", "not",
     "no", "yes", "please", "just", "very", "too", "so", "but", "or", "if", "from",
     "at", "by", "up", "out", "off", "all", "some", "more", "less", "than", "then",
-    "into", "over", "under", "again", "never", "always", "maybe", "because"
+    "into", "over", "under", "again", "never", "always", "maybe", "because",
+    "who", "what", "when", "where", "why", "how", "will", "can", "should", "would",
+    "could", "about", "after", "before", "until", "while", "without", "through",
+    "I", "me", "you", "we", "they", "them", "us", "have", "has", "had", "do",
+    "does", "did", "am", "were", "been", "here", "there", "now", "once", "also"
   ],
   "adjectives": [
     "moist", "forbidden", "crusty", "haunted", "soggy", "illegal", "divine", "feral",
