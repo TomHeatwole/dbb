@@ -3357,6 +3357,14 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  const RANSOM_READ_PAUSE_MS = 1500;
+
+  async function pauseBeforeRansomRead(token) {
+    if (token !== ransomShowToken) return false;
+    await waitMs(RANSOM_READ_PAUSE_MS);
+    return token === ransomShowToken;
+  }
+
   async function speakRansomLine(text, direction, token) {
     const line = String(text || '').trim();
     if (!line || token !== ransomShowToken) return;
@@ -3382,6 +3390,7 @@
       window.prefetchSpeech(prompt, { direction: 'dramatic game show host, clear and punchy' }).catch(() => {});
       window.prefetchSpeech(noteA, { direction: 'read this ransom note as written, slightly awkward' }).catch(() => {});
     }
+    if (!(await pauseBeforeRansomRead(token))) return;
     await speakRansomLine(prompt, 'dramatic game show host, clear and punchy', token);
     if (token !== ransomShowToken) return;
     state.ransomHostPage = 'noteA';
@@ -3389,10 +3398,12 @@
     if (typeof window.prefetchSpeech === 'function') {
       window.prefetchSpeech(noteB, { direction: 'read this ransom note as written, slightly awkward' }).catch(() => {});
     }
+    if (!(await pauseBeforeRansomRead(token))) return;
     await speakRansomLine(noteA, 'read this ransom note as written, slightly awkward', token);
     if (token !== ransomShowToken) return;
     state.ransomHostPage = 'noteB';
     render();
+    if (!(await pauseBeforeRansomRead(token))) return;
     await speakRansomLine(noteB, 'read this ransom note as written, slightly awkward', token);
     if (token !== ransomShowToken) return;
     state.ransomHostPage = 'all';
