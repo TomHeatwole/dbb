@@ -3965,17 +3965,17 @@
             <div class="ransom-vote-card ${match?.yourVote === leftId ? 'is-on' : ''} ${canVote ? 'is-votable' : ''} ${phase === 'reveal' ? ransomRevealCardClass(match, 'a') : ''}" ${canVote ? `data-action="ransom-vote" data-choice="${escapeAttr(leftId || '')}" role="button" tabindex="0"` : ''}>
               <h2>${phase === 'reveal' ? ransomRevealHeading(leftId) : 'Note A'}</h2>
               ${renderRansomNote(match?.notes?.[leftId]?.pieces)}
-              ${phase === 'voting' ? ransomHeartButton(match, leftId) : ''}
+              ${ransomHeartButton(match, leftId)}
               ${phase === 'reveal' ? ransomRevealVoteHtml(match, 'a') : ''}
             </div>
             <div class="ransom-vote-card ${match?.yourVote === rightId ? 'is-on' : ''} ${canVote ? 'is-votable' : ''} ${phase === 'reveal' ? ransomRevealCardClass(match, 'b') : ''}" ${canVote ? `data-action="ransom-vote" data-choice="${escapeAttr(rightId || '')}" role="button" tabindex="0"` : ''}>
               <h2>${phase === 'reveal' ? ransomRevealHeading(rightId) : 'Note B'}</h2>
               ${renderRansomNote(match?.notes?.[rightId]?.pieces)}
-              ${phase === 'voting' ? ransomHeartButton(match, rightId) : ''}
+              ${ransomHeartButton(match, rightId)}
               ${phase === 'reveal' ? ransomRevealVoteHtml(match, 'b') : ''}
             </div>
           </div>
-          <p class="lede">${phase === 'reveal' ? ransomRevealFooter(match) : phase === 'voting' && !room.voteOpen ? 'The TV is reading the notes.' : canVote ? 'Tap the note you like better.' : canHeart ? 'Vote locked. While you wait, you can heart a note for 5 points.' : match?.yourVote ? 'Vote locked. Look at the TV.' : 'You wrote one of these. No voting.'}</p>
+          <p class="lede">${phase === 'reveal' ? (canHeart ? `${ransomRevealFooter(match)} You can still heart a note for 5 points.` : ransomRevealFooter(match)) : phase === 'voting' && !room.voteOpen ? 'The TV is reading the notes.' : canVote ? 'Tap the note you like better.' : canHeart ? 'Vote locked. While you wait, you can heart a note for 5 points.' : match?.yourVote ? 'Vote locked. Look at the TV.' : 'You wrote one of these. No voting.'}</p>
         </section>
       `;
     }

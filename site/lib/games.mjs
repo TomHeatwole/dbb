@@ -52,6 +52,8 @@ import {
   setRansomIntroText,
   setRansomScoreboardText,
   setRansomVoteHurry,
+  ransomCanHeart,
+  ransomHeartScoreAdjust,
   ransomVoteHurryDue,
   ransomWaitingVoters,
   startRansomIntro,
@@ -1838,16 +1840,18 @@ async function handleHeartNote(req, res, sql) {
   if (gate.room.game_id !== 'ransom') return json(res, 400, { error: 'That is not a Ransom room' });
   if (!gate.ident.player) return json(res, 403, { error: 'Only players can heart a note' });
   const game = parseState(gate.room);
-  if (!game || game.phase !== 'voting') return json(res, 409, { error: 'Not voting right now' });
-  if (!game.voteOpen) return json(res, 409, { error: 'Wait for the TV to finish reading' });
+  if (!game || (game.phase !== 'voting' && game.phase !== 'reveal')) {
+    return json(res, 409, { error: 'Hearts are only open during a matchup' });
+  }
   const match = game.matchups?.[game.voteIndex];
   const players = await loadPlayers(sql, gate.code);
   const seated = players.map((p) => p.id).filter((id) => (game.assignments?.[id] || []).length);
   const voterId = gate.ident.player.id;
-  if (!match || !matchupVoters(match, seated).includes(voterId)) {
-    return json(res, 403, { error: 'You sat this matchup out' });
+  if (!ransomCanHeart(game, voterId, seated)) {
+    if (!match?.votes?.[voterId]) return json(res, 409, { error: 'Vote first, then heart the notes you liked' });
+    if (game.phase === 'voting' && !game.voteOpen) return json(res, 409, { error: 'Wait for the TV to finish reading' });
+    return json(res, 409, { error: 'Hearts are closed for this matchup' });
   }
-  if (!match.votes?.[voterId]) return json(res, 409, { error: 'Vote first, then heart the notes you liked' });
 
   match.hearts = { ...(match.hearts || {}) };
   const authorId = String(body.authorId || '');
@@ -1858,7 +1862,12 @@ async function handleHeartNote(req, res, sql) {
   match.hearts[voterId] = current.includes(authorId)
     ? current.filter((id) => id !== authorId)
     : [...current, authorId];
-  await saveRoomState(sql, gate.code, 'voting', game);
+  if (game.phase === 'reveal' && match.result) {
+    const { result, adjust } = ransomHeartScoreAdjust(match, game.round);
+    match.result = result;
+    if (adjust) await applyRansomDelta(sql, players, adjust);
+  }
+  await saveRoomState(sql, gate.code, game.phase, game);
   const room = await loadRoom(sql, gate.code);
   return json(res, 200, await snapshot(sql, room, gate.token, 0));
 }

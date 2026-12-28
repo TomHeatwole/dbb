@@ -378,6 +378,31 @@ export function setRansomVoteHurry(game, text, matchId) {
   };
 }
 
+export function ransomCanHeart(game, youId, playerIds) {
+  if (!game || !youId) return false;
+  const match = game.matchups?.[game.voteIndex];
+  if (!match) return false;
+  const seated = seatedRansomIds(game, playerIds);
+  if (!matchupVoters(match, seated).includes(youId)) return false;
+  if (!match.votes?.[youId]) return false;
+  if (game.phase === 'voting') return Boolean(game.voteOpen);
+  if (game.phase === 'reveal') return true;
+  return false;
+}
+
+export function ransomHeartScoreAdjust(match, round) {
+  if (!match?.result?.delta) return { result: match?.result || null, adjust: null };
+  const oldDelta = match.result.delta;
+  const result = scoreMatchup(match, round);
+  const adjust = {};
+  const ids = new Set([...Object.keys(oldDelta), ...Object.keys(result.delta || {})]);
+  ids.forEach((id) => {
+    const delta = Number(result.delta?.[id] || 0) - Number(oldDelta[id] || 0);
+    if (delta) adjust[id] = delta;
+  });
+  return { result, adjust: Object.keys(adjust).length ? adjust : null };
+}
+
 function wordCounts(words) {
   const counts = new Map();
   (words || []).forEach((word) => {
@@ -598,12 +623,7 @@ export function publicRansomView(game, ident, players) {
           && matchupVoters(voteMatch, seatedRansomIds(game, playerIds)).includes(youId)
           && !voteMatch.votes?.[youId],
         ),
-        canHeart: Boolean(
-          game.phase === 'voting'
-          && game.voteOpen
-          && youId
-          && voteMatch.votes?.[youId],
-        ),
+        canHeart: ransomCanHeart(game, youId, playerIds),
         yourVote: youId ? voteMatch.votes?.[youId] || null : null,
         yourHearts: youId ? (voteMatch.hearts?.[youId] || []) : [],
         voteCount: game.phase === 'voting' || reveal
