@@ -32,6 +32,11 @@ const PROMPTS = JSON.parse(
 const WORDS = JSON.parse(
   fs.readFileSync(new URL('./ransom-words.json', import.meta.url), 'utf8'),
 );
+const COMMON_WORDS = JSON.parse(
+  fs.readFileSync(new URL('./ransom-common-10k.json', import.meta.url), 'utf8'),
+);
+
+export const RANSOM_COMMON_WORD_SHARE = 0.6;
 
 function unique(list) {
   return [...new Set((list || []).map((word) => String(word || '').trim()).filter(Boolean))];
@@ -60,6 +65,93 @@ function take(list, n) {
   return shuffle(list).slice(0, Math.min(n, list.length));
 }
 
+function wordKey(word) {
+  return String(word || '').trim().toLowerCase();
+}
+
+function pickUniqueWords(pool, count, used) {
+  const bag = [];
+  if (!count || !pool?.length) return bag;
+  for (const word of shuffle(pool)) {
+    const clean = String(word || '').trim();
+    const key = wordKey(clean);
+    if (!key || used.has(key)) continue;
+    used.add(key);
+    bag.push(clean);
+    if (bag.length >= count) break;
+  }
+  while (bag.length < count) {
+    bag.push(pool[crypto.randomInt(0, pool.length)]);
+  }
+  return bag;
+}
+
+const MAGAZINE_SLOT_WEIGHTS = {
+  glue: 32,
+  adjectives: 34,
+  nouns: 40,
+  verbs: 20,
+  funny: 16,
+  nsfw: 8,
+};
+
+function magazineSlotCounts(targetCount) {
+  const totalWeight = Object.values(MAGAZINE_SLOT_WEIGHTS).reduce((sum, n) => sum + n, 0);
+  const keys = Object.keys(MAGAZINE_SLOT_WEIGHTS);
+  const counts = Object.fromEntries(keys.map((key) => (
+    [key, Math.floor((MAGAZINE_SLOT_WEIGHTS[key] * targetCount) / totalWeight)]
+  )));
+  let left = targetCount - keys.reduce((sum, key) => sum + counts[key], 0);
+  const ranked = [...keys].sort((a, b) => {
+    const remB = ((MAGAZINE_SLOT_WEIGHTS[b] * targetCount) / totalWeight) - counts[b];
+    const remA = ((MAGAZINE_SLOT_WEIGHTS[a] * targetCount) / totalWeight) - counts[a];
+    return remB - remA;
+  });
+  for (let i = 0; i < left; i += 1) {
+    counts[ranked[i % ranked.length]] += 1;
+  }
+  return counts;
+}
+
+function dealMagazineWords(targetCount, used) {
+  if (targetCount <= 0) return [];
+  const slots = magazineSlotCounts(targetCount);
+  const suffixes = dealSuffixes();
+  const nounCount = Math.max(0, slots.nouns - suffixes.length);
+  const bag = [
+    ...pickUniqueWords(WORD_BANK.glue, slots.glue, used),
+    ...pickUniqueWords(WORD_BANK.adjectives, slots.adjectives, used),
+    ...pickUniqueWords(WORD_BANK.nouns, nounCount, used),
+    ...pickUniqueWords(WORD_BANK.verbs, slots.verbs, used),
+    ...pickUniqueWords(WORD_BANK.funny, slots.funny, used),
+    ...pickUniqueWords(WORD_BANK.nsfw, slots.nsfw, used),
+    ...suffixes.map((suffix) => {
+      const key = wordKey(suffix);
+      if (key) used.add(key);
+      return suffix;
+    }),
+  ];
+  const magazinePool = unique([
+    ...WORD_BANK.glue,
+    ...WORD_BANK.adjectives,
+    ...WORD_BANK.nouns,
+    ...WORD_BANK.verbs,
+    ...WORD_BANK.funny,
+    ...WORD_BANK.nsfw,
+  ]);
+  while (bag.length < targetCount && magazinePool.length) {
+    const word = magazinePool[crypto.randomInt(0, magazinePool.length)];
+    const key = wordKey(word);
+    if (!used.has(key)) {
+      used.add(key);
+      bag.push(word);
+      continue;
+    }
+    bag.push(word);
+  }
+  return shuffle(bag).slice(0, targetCount);
+}
+
 export function roundValue(round) {
   return Math.max(1, Number(round) || 1) * 100;
 }
@@ -74,23 +166,15 @@ function dealSuffixes() {
 }
 
 export function dealWords() {
-  const glueCount = 32;
-  const glue = take(WORD_BANK.glue, glueCount);
-  while (glue.length < glueCount && WORD_BANK.glue.length) {
-    glue.push(WORD_BANK.glue[glue.length % WORD_BANK.glue.length]);
-  }
-  const suffixes = dealSuffixes();
-  const bag = [
-    ...glue,
-    ...take(WORD_BANK.adjectives, 34),
-    ...take(WORD_BANK.nouns, 40 - suffixes.length),
-    ...take(WORD_BANK.verbs, 20),
-    ...take(WORD_BANK.funny, 16),
-    ...take(WORD_BANK.nsfw, 8),
-    ...suffixes,
-  ];
-  while (bag.length < RANSOM_WORD_COUNT) {
-    bag.push(WORD_BANK.nouns[bag.length % WORD_BANK.nouns.length]);
+  const used = new Set();
+  const commonCount = Math.round(RANSOM_WORD_COUNT * RANSOM_COMMON_WORD_SHARE);
+  const magazineCount = RANSOM_WORD_COUNT - commonCount;
+  const common = pickUniqueWords(COMMON_WORDS, commonCount, used);
+  const magazine = dealMagazineWords(magazineCount, used);
+  const bag = [...common, ...magazine];
+  while (bag.length < RANSOM_WORD_COUNT && COMMON_WORDS.length) {
+    const word = COMMON_WORDS[crypto.randomInt(0, COMMON_WORDS.length)];
+    bag.push(word);
   }
   return shuffle(bag).slice(0, RANSOM_WORD_COUNT);
 }
